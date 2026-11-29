@@ -12,7 +12,8 @@ pub async fn connect(database_url: &str) -> Result<SqlitePool> {
         // would otherwise orphan channels/messages when a server is deleted.
         .foreign_keys(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-        .synchronous(sqlx::sqlite::SqliteSynchronous::Normal);
+        .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+        .busy_timeout(std::time::Duration::from_secs(10));
 
     let pool = SqlitePoolOptions::new()
         .max_connections(16)

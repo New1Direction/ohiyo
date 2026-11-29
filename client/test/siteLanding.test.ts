@@ -145,15 +145,14 @@ test("family setup leads to the web app without recommending a native security b
 });
 
 test("the legal pages say where the hosted service really runs", () => {
-  // The service moved from Fly.io to Railway on 3 October 2026. The privacy page went on
-  // naming Fly.io, and promising volume snapshots, for days.
+  // The hosted service moved off Railway onto Fly.io.
   const text = (page: string) => (parse(page).querySelector("main")?.textContent ?? "").replace(/\s+/g, " ");
   for (const page of ["privacy.html", "terms.html"]) {
-    assert.doesNotMatch(text(page), /Fly\.io/, `${page} names a provider that is no longer used`);
-    assert.match(text(page), /Railway/, `${page} names the host`);
+    assert.doesNotMatch(text(page), /Railway/, `${page} names a provider that is no longer used`);
+    assert.match(text(page), /Fly\.io/, `${page} names the host`);
   }
   const privacy = text("privacy.html");
-  assert.match(privacy, /database and uploads are stored on Railway/);
+  assert.match(privacy, /database and uploads are stored on Fly\.io/);
   assert.doesNotMatch(privacy, /snapshots? enabled/i);
   // Since 12 October 2026 Litestream copies the database to Cloudflare R2 (see
   // infra/litestream/README.md): the database only, kept for 3 days.
@@ -169,7 +168,7 @@ test("the legal pages say where the hosted service really runs", () => {
   // TURN relay, which sees the callers' addresses but not what is said.
   assert.match(privacy, /relay run by Cloudflare/);
   assert.match(privacy, /Cloudflare can't hear or see the call/);
-  assert.match(privacy, /Updated October 14, 2026/);
+  assert.match(privacy, /Updated November 28, 2026/);
   // GIF search (KLIPY) goes through the server; GIF images load from KLIPY in the browser.
   assert.match(privacy, /Your search goes from the Ohiyo server to KLIPY/);
   assert.match(privacy, /load from KLIPY's servers in your browser/);

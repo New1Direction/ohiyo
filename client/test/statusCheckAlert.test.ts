@@ -23,7 +23,7 @@ async function runCheck(extraEnv: Record<string, string>, routes?: Routes, deplo
   const requested: string[] = [];
   const stubs = deploy ? await mkdtemp(join(tmpdir(), "ohiyo-deploy-test-")) : undefined;
   if (stubs) {
-    for (const command of ["railway", "gh"]) {
+    for (const command of ["fly", "gh"]) {
       await writeFile(join(stubs, command), `#!/bin/sh\nprintf '%s\\n' '${command}' "$@" >> "$STUB_LOG"\n`, { mode: 0o755 });
     }
   }
@@ -129,7 +129,7 @@ for (const lazy of [false, true]) {
     }
     const deploy = await runCheck({}, routes, true);
     assert.equal(deploy.code, 0, deploy.output);
-    assert.match(deploy.calls, /railway\nup\n/);
+    assert.match(deploy.calls, /fly\ndeploy\n/);
     assert.match(deploy.calls, new RegExp(`gh\\nvariable\\nset\\nOHIYO_EXPECTED_APP_BUNDLE\\n--repo\\nNew1Direction/ohiyo\\n--body\\n${entry}\\n$`));
   });
 }

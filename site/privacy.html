@@ -30,8 +30,8 @@
 <main id="main" class="legal wrap">
   <p class="eyebrow">Privacy</p>
   <h1>Privacy Policy</h1>
-  <p class="legal-updated">Effective June 27, 2026. Updated October 14, 2026.</p>
-  <p>Ohiyo is built around a simple promise: the hosted server should not be able to read your private messages. This policy explains what the official hosted service at <b>ohiyo.gg</b>, <b>app.ohiyo.gg</b>, and <b>ohiyo-server-production.up.railway.app</b> handles. If you self-host Ohiyo, your host controls its own data practices.</p>
+  <p class="legal-updated">Effective June 27, 2026. Updated November 28, 2026.</p>
+  <p>Ohiyo is built around a simple promise: the hosted server should not be able to read your private messages. This policy explains what the official hosted service at <b>ohiyo.gg</b>, <b>app.ohiyo.gg</b>, and <b>api.ohiyo.gg</b> handles. If you self-host Ohiyo, your host controls its own data practices.</p>
   <p>For a more technical, honest boundary of what Ohiyo protects and what metadata remains, read the <a href="threat-model.html">public privacy threat model</a>.</p>
 
   <h2>What we collect</h2>
@@ -55,7 +55,7 @@
   <p>We do not run advertising, sell personal data, or add third-party analytics trackers to the landing page.</p>
 
   <h2>Backups and retention</h2>
-  <p>The hosted production database and uploads are stored on Railway infrastructure. A copy of the database (not the uploads) is kept in Cloudflare R2 storage and updated every ten seconds, so the service can be restored if the server's storage is lost. The copy holds what the database holds, in the same form: messages in end-to-end encrypted conversations stay ciphertext. Something changed or removed from the live service can stay in that copy for up to three days. Ephemeral logs and staged import files may be retained only as needed for operations, safety, debugging, or legal requirements.</p>
+  <p>The hosted production database and uploads are stored on Fly.io infrastructure. A copy of the database (not the uploads) is kept in Cloudflare R2 storage and updated every ten seconds, so the service can be restored if the server's storage is lost. The copy holds what the database holds, in the same form: messages in end-to-end encrypted conversations stay ciphertext. Something changed or removed from the live service can stay in that copy for up to three days. Ephemeral logs and staged import files may be retained only as needed for operations, safety, debugging, or legal requirements.</p>
 
   <h2>Optional paid hosting</h2>
   <p>Where paid Instant Servers are enabled, Stripe handles checkout, payment details, invoices and the billing portal under its own privacy policy. Ohiyo sends Stripe account and instance identifiers, not message content or encryption keys. Ohiyo stores Stripe customer, subscription and checkout identifiers, plan status and billing timestamps; it does not receive full card details. Managed community machines use Fly infrastructure where configured; paid hosting is not available on every deployment.</p>
@@ -77,7 +77,7 @@
   <p>The GIF picker searches KLIPY, when GIF search is switched on for the service you use. Your search goes from the Ohiyo server to KLIPY, so KLIPY doesn't get your IP address or any id of yours with it. The GIF previews in the picker, and GIFs people send, load from KLIPY's servers in your browser, like any picture linked in a chat, so KLIPY sees your IP address then. Encrypted chats offer no GIF picker.</p>
 
   <h2>Third-party providers</h2>
-  <p>Ohiyo currently relies on these providers. Railway hosts the app, the server, the database and uploads. Cloudflare stores the copy of the database described under Backups and retention, and provides the relay for calls that can't connect directly. GitHub hosts this website, the source code and the desktop releases. Porkbun provides the domain name. Their processing is governed by their own terms and policies.</p>
+  <p>Ohiyo currently relies on these providers. Fly.io hosts the app, the server, the database and uploads. Cloudflare stores the copy of the database described under Backups and retention, and provides the relay for calls that can't connect directly. GitHub hosts this website, the source code and the desktop releases. Porkbun provides the domain name. Their processing is governed by their own terms and policies.</p>
   <p>One thing in the app reaches Google: when you join a call, it asks Google's public STUN servers how your device can be reached. Google sees your IP address, not your messages or your call. The app's typefaces ship with the app, so opening Ohiyo doesn't contact Google Fonts. Calls connect directly between the people in them whenever they can, so the people you call can usually see your IP address too.</p>
   <p>Some networks don't allow a direct connection. Then Ohiyo can pass the call through a relay run by Cloudflare. Cloudflare sees the IP addresses of the people in the call and carries its sound and video, which stay encrypted between them, so Cloudflare can't hear or see the call.</p>
 

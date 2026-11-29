@@ -97,6 +97,24 @@ test("loadHomes drops a home stored for the retired hosted backend, with its tok
   assert.equal(takeRetiredHomeDropped(), false, "once");
 });
 
+test("loadHomes drops a home stored for the retired Railway backend, with its token", () => {
+  localStorage.setItem(
+    "kc:homes:v1",
+    JSON.stringify([{ id: "ohiyo-server-production.up.railway.app", name: "Ohiyo", url: "https://ohiyo-server-production.up.railway.app", token: null }])
+  );
+  localStorage.setItem("kc:tok:ohiyo-server-production.up.railway.app", "old-railway-token");
+  localStorage.setItem("kc:active-home:v1", "ohiyo-server-production.up.railway.app");
+
+  const homes = loadHomes();
+
+  assert.equal(homes.some((h) => h.id === "ohiyo-server-production.up.railway.app"), false, "the retired Railway home is gone");
+  assert.equal(localStorage.getItem("kc:tok:ohiyo-server-production.up.railway.app"), null, "and so is its session token");
+  const def = homeIdForUrl(DEFAULT_HOME_URL);
+  assert.equal(loadActiveHomeId(homes), def, "the default home becomes the active one");
+  assert.equal(takeRetiredHomeDropped(), true, "the drop is reported");
+  assert.equal(takeRetiredHomeDropped(), false, "once");
+});
+
 test("loadHomes keeps other homes and reports nothing when no retired home is stored", () => {
   takeRetiredHomeDropped();
   saveHomes([{ id: homeIdForUrl("https://my.server.test"), name: "Mine", url: "https://my.server.test", token: "tok" }]);

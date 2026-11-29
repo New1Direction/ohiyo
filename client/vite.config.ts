@@ -38,7 +38,7 @@ function wsOriginFrom(httpOrigin: string | undefined): string | null {
 // CANNOT set), a nonce-based `script-src`, and HSTS/other security headers —
 // MUST be delivered as a real HTTP response header by the web server / CDN that
 // serves index.html. Setting response headers is not this file's job.
-function buildCsp(serverUrl: string | undefined): string {
+function buildCsp(serverUrl: string | undefined, extraConnect?: string): string {
   const connect = new Set<string>(["'self'"]);
   const media = new Set<string>(["'self'", "blob:", "data:", "https:"]);
   const img = new Set<string>(["'self'", "data:", "blob:", "https:"]);
@@ -54,6 +54,24 @@ function buildCsp(serverUrl: string | undefined): string {
       }
     } catch {
       // ignore an unparseable VITE_SERVER_URL — fall back to 'self' only
+    }
+  }
+  if (extraConnect) {
+    for (const raw of extraConnect.split(",")) {
+      const entry = raw.trim();
+      if (!entry) continue;
+      try {
+        const u = new URL(entry);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          connect.add(u.origin);
+          const ws = wsOriginFrom(entry);
+          if (ws) connect.add(ws);
+        } else if (u.protocol === "ws:" || u.protocol === "wss:") {
+          connect.add(u.origin);
+        }
+      } catch {
+        // ignore unparseable extra connect origin
+      }
     }
   }
   return [
@@ -112,7 +130,8 @@ function localCaptionHeaders(isolated: boolean): Plugin {
 export default defineConfig(async ({ mode }) => {
   // Load VITE_* env vars for this mode (does not mutate process.env).
   const env = loadEnv(mode, process.cwd(), "VITE_");
-  const csp = buildCsp(env.VITE_SERVER_URL);
+  const extraConnect = [env.VITE_CONNECT_ORIGINS, env.VITE_LIVEKIT_URL].filter(Boolean).join(",");
+  const csp = buildCsp(env.VITE_SERVER_URL, extraConnect || undefined);
   // The app shows its version in Settings → Help & feedback and in bug reports.
   const version = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version as string;
   return {

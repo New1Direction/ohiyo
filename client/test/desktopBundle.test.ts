@@ -111,7 +111,7 @@ test("release builds talk to the server named in the repo, not to an address kep
   const workflow = readFileSync(join(tauri, "..", "..", ".github", "workflows", "release.yml"), "utf8");
   assert.doesNotMatch(workflow, /VITE_SERVER_URL:\s*\$\{\{\s*secrets\./);
   const env = readFileSync(join(tauri, "..", ".env.production"), "utf8");
-  assert.match(env, /^VITE_SERVER_URL=https:\/\/ohiyo-server-production\.up\.railway\.app$/m);
+  assert.match(env, /^VITE_SERVER_URL=https:\/\/api\.ohiyo\.gg$/m);
 });
 
 test("the window is on screen from the start, with no colour of its own", () => {

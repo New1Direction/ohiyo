@@ -85,7 +85,7 @@ const OFFICIAL_HOSTS = new Set(["ohiyo-server-production.up.railway.app", "api.o
 
 // Hosted backends that no longer exist. A home stored for one can never connect again
 // (and the web build's CSP refuses its address), so loadHomes drops it and its token.
-const RETIRED_HOME_IDS = new Set(["ohiyo.fly.dev"]);
+const RETIRED_HOME_IDS = new Set(["ohiyo.fly.dev", "ohiyo-server-production.up.railway.app"]);
 let retiredHomeDropped = false;
 
 /** True once after loadHomes removed a retired home: local message data kept for its
