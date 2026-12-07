@@ -277,7 +277,7 @@ pub async fn upload_file(
                 };
 
             let path_str = if let Some(store) = &state.blob_store {
-                let key = format!("{}/{}/{}", &sha256[..2], &sha256[2..4], &sha256);
+                let key = format!("{}/{}/{sha256}", &sha256[..2], &sha256[2..4]);
                 let bytes = tokio::fs::read(&tmp_path)
                     .await
                     .map_err(crate::api::error::internal)?;
