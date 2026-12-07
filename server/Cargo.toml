@@ -20,8 +20,8 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 # Keep token/key formats, but avoid the rust_crypto provider's vulnerable
 # crypto-bigint 0.5 dependency (RUSTSEC-2026-0387).
-jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
-argon2 = "0.5"
+jsonwebtoken = { version = "12.0", features = ["aws_lc_rs"] }
+argon2 = "0.6"
 anyhow = "1"
 thiserror = "2"
 async-trait = "0.1"
@@ -30,14 +30,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio-stream = "0.1"
 futures-util = "0.3"
 dotenvy = "0.15"
-rand = "0.8"
+rand = "0.10"
 # Two-factor secrets are stored encrypted (auth::two_factor).
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
-hkdf = "0.12"
-sha2 = "0.10"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+hkdf = "0.13"
+sha2 = "0.11"
 hmac = "0.12"
 sha1 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 tokio-util = { version = "0.7", features = ["io"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
 # Use the same Web Push encryption backend directly; web-push's JWT wrapper
@@ -49,7 +49,7 @@ urlencoding = "2"
 imagesize = "0.15"
 tar = "0.4"
 flate2 = "1"
-jsonschema = { version = "0.59.0", default-features = false }
+jsonschema = { version = "0.64.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # statvfs, for the upload disk guard (api/files.rs). Already in the tree through tar.
