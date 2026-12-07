@@ -7,32 +7,48 @@ updates:
   - package-ecosystem: cargo
     directory: /server
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      server-cargo:
+        patterns:
+          - "*"
     labels:
       - dependencies
       - rust
   - package-ecosystem: cargo
     directory: /client/src-tauri
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      desktop-cargo:
+        patterns:
+          - "*"
     labels:
       - dependencies
       - rust
   - package-ecosystem: pip
     directory: /worker/browser-engine
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      worker-pip:
+        patterns:
+          - "*"
     labels:
       - dependencies
       - python
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     labels:
       - dependencies
       - github-actions
