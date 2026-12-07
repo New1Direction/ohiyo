@@ -19,6 +19,7 @@
     <nav class="nav__links" aria-label="Main">
       <a href="/#how">How it works</a>
       <a href="/#inside">What's inside</a>
+      <a href="/#download">Get started</a>
       <a href="/#privacy">Privacy</a>
       <a href="/#mission">Mission</a>
       <a href="/#own">Run your own</a>
@@ -86,6 +87,35 @@
 <script>
 const endpoint = 'https://api.ohiyo.gg/api/v1/reliability/status';
 const fmt = (ts) => new Date(ts * 1000).toLocaleString();
+function formatUptime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s % 60}s`;
+  return `${s}s`;
+}
+function makeStatusRow(titleText, subtitleText, pillText, ok) {
+  const row = document.createElement('div');
+  row.className = 'status-row';
+  const left = document.createElement('div');
+  const title = document.createElement('b');
+  title.textContent = titleText;
+  left.appendChild(title);
+  if (subtitleText) {
+    const sub = document.createElement('div');
+    sub.className = 'muted';
+    sub.textContent = subtitleText;
+    left.appendChild(sub);
+  }
+  const pill = document.createElement('span');
+  pill.className = 'pill ' + (ok ? 'ok' : 'bad');
+  pill.textContent = pillText;
+  row.append(left, pill);
+  return row;
+}
 async function loadStatus(){
   const overall = document.getElementById('overall');
   const components = document.getElementById('components');
@@ -94,19 +124,36 @@ async function loadStatus(){
     const res = await fetch(endpoint, { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    document.getElementById('updated').textContent = 'Updated ' + fmt(data.generated_at) + ' · uptime ' + data.uptime_seconds + 's';
-    overall.innerHTML = `<div class="status-row"><div><b>${data.ok ? 'All monitored systems operational' : 'Degraded service'}</b><div class="muted">Backend, gateway, voice, Instant Servers, and push relay summary.</div></div><span class="pill ${data.ok ? 'ok' : 'bad'}">${data.ok ? 'ok' : 'degraded'}</span></div>`;
-    components.innerHTML = data.components.map(c => `<div class="status-card"><div class="status-row"><div><b>${c.name.replaceAll('_',' ')}</b><div class="muted">${c.detail}</div></div><span class="pill ${c.status === 'ok' ? 'ok' : 'bad'}">${c.status}</span></div></div>`).join('');
+    document.getElementById('updated').textContent = 'Updated ' + fmt(data.generated_at) + ' · uptime ' + formatUptime(data.uptime_seconds);
+    overall.replaceChildren(makeStatusRow(
+      data.ok ? 'All monitored systems operational' : 'Degraded service',
+      'Backend, gateway, voice, Instant Servers, and push relay summary.',
+      data.ok ? 'ok' : 'degraded',
+      Boolean(data.ok)
+    ));
+    const cards = (Array.isArray(data.components) ? data.components : []).map((c) => {
+      const card = document.createElement('div');
+      card.className = 'status-card';
+      card.appendChild(makeStatusRow(
+        String(c.name || '').replaceAll('_', ' '),
+        String(c.detail || ''),
+        String(c.status || 'unknown'),
+        c.status === 'ok'
+      ));
+      return card;
+    });
+    components.replaceChildren(...cards);
     raw.textContent = JSON.stringify(data, null, 2);
   } catch (err) {
-    overall.innerHTML = `<div class="status-row"><b>Status check failed</b><span class="pill bad">down</span></div>`;
-    components.innerHTML = '';
+    overall.replaceChildren(makeStatusRow('Status check failed', '', 'down', false));
+    components.replaceChildren();
     raw.textContent = String(err);
     document.getElementById('updated').textContent = 'Could not load status';
   }
 }
 loadStatus();
-setInterval(loadStatus, 60000);
+setInterval(() => { if (!document.hidden) loadStatus(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatus(); });
 </script>
 <script src="site.js?v=69fcff4803" defer></script>
 </body>

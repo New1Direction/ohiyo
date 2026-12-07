@@ -12,6 +12,9 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
 ## [Unreleased]
 
 ### Added
+- **Group DM creation UI** inside Find people (`Direct message` / `New group chat` switcher with multi-select and optional group name).
+- **Blocked accounts management** under Settings → Privacy & security to review and unblock accounts.
+- **One-command local dev workflow** (`make dev` / `scripts/dev.sh`) that provisions `server/.env` with a fresh `JWT_SECRET` and runs server + client together.
 - **A paid plan for Instant Servers,** about $8 a month per community. Upgrade a server from
   Instant Servers and pay with Stripe Checkout; the plan turns on when Stripe confirms the
   payment. Ohiyo never puts a paid server to sleep, and paid servers don't count toward the

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import type { Channel, Message, ProfileSong, ProfileTheme, PublicUser, PushDevice, ServerEmoji, ServerWithChannels } from "../../api";
+import type { BlockedUser, Channel, Message, ProfileSong, ProfileTheme, PublicUser, PushDevice, ServerEmoji, ServerWithChannels } from "../../api";
 import { api, getApiBase, getFileBase } from "../../api";
 import { uploadOne } from "../../lib/uploadOne";
 import type { Theme, ThemeVar } from "../../themes";
@@ -97,6 +97,8 @@ type Props = {
   onToast: (text: string, type?: "info" | "success" | "error") => void;
   privacyPrefs: PrivacyPrefs;
   onPrivacyPrefsChange: (prefs: PrivacyPrefs) => void | Promise<void>;
+  blockedIds?: Set<string>;
+  onUnblockUser?: (userId: string) => Promise<void>;
   onCurrentUserUpdate?: (user: PublicUser) => void;
   /** End every session of this account and sign this device out. */
   onSignOutEverywhere?: () => Promise<void>;
@@ -109,7 +111,7 @@ type Props = {
 const SETTINGS_FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), textarea, select:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])';
 
-export function SettingsModal({ currentUser, pluginManager, token, servers, dms, initialTab, voiceActive = false, onClose, onToast, privacyPrefs, onPrivacyPrefsChange, onCurrentUserUpdate, onSignOutEverywhere, onTokenChange, onAccountDeleted }: Props) {
+export function SettingsModal({ currentUser, pluginManager, token, servers, dms, initialTab, voiceActive = false, onClose, onToast, privacyPrefs, onPrivacyPrefsChange, blockedIds, onUnblockUser, onCurrentUserUpdate, onSignOutEverywhere, onTokenChange, onAccountDeleted }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab ?? "appearance");
   const dialogRef = useRef<HTMLDivElement>(null);
   // On a phone the tabs are a row that scrolls sideways: keep the open one in view.
@@ -244,7 +246,7 @@ export function SettingsModal({ currentUser, pluginManager, token, servers, dms,
           {tab === "account" && <AccountTab currentUser={currentUser} token={token} onToast={onToast} onCurrentUserUpdate={onCurrentUserUpdate} onTokenChange={onTokenChange} onAccountDeleted={onAccountDeleted} />}
           {tab === "profile" && <ProfileTab token={token} onToast={onToast} />}
           {tab === "social" && <SocialTab token={token} onToast={onToast} />}
-          {tab === "security" && <SecurityTab token={token} userId={currentUser?.id} dms={dms} onToast={onToast} privacyPrefs={privacyPrefs} onPrivacyPrefsChange={onPrivacyPrefsChange} onSignOutEverywhere={onSignOutEverywhere} />}
+          {tab === "security" && <SecurityTab token={token} userId={currentUser?.id} dms={dms} onToast={onToast} privacyPrefs={privacyPrefs} onPrivacyPrefsChange={onPrivacyPrefsChange} blockedIds={blockedIds} onUnblockUser={onUnblockUser} onSignOutEverywhere={onSignOutEverywhere} />}
           {tab === "notifications" && <NotificationsTab token={token} onToast={onToast} />}
           {tab === "voice" && <VoiceTab voiceActive={voiceActive} />}
           {tab === "help" && (
@@ -1657,6 +1659,8 @@ function SecurityTab({
   onToast,
   privacyPrefs,
   onPrivacyPrefsChange,
+  blockedIds,
+  onUnblockUser,
   onSignOutEverywhere,
 }: {
   token: string;
@@ -1665,11 +1669,16 @@ function SecurityTab({
   onToast: (t: string, type?: "info" | "success" | "error") => void;
   privacyPrefs: PrivacyPrefs;
   onPrivacyPrefsChange: (prefs: PrivacyPrefs) => void | Promise<void>;
+  blockedIds?: Set<string>;
+  onUnblockUser?: (userId: string) => Promise<void>;
   onSignOutEverywhere?: () => Promise<void>;
 }) {
   const [seconds, setSeconds] = useState<number | null>(null);
   const [scope, setScope] = useState<"history" | "keys">("history");
   const [confirmBurn, setConfirmBurn] = useState(false);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
+  const [blocksLoading, setBlocksLoading] = useState(true);
+  const [unblockingId, setUnblockingId] = useState<string | null>(null);
   // Backup & recovery (recovery-code model).
   const [hasBackup, setHasBackup] = useState<boolean | null>(null);
   const [backupInfo, setBackupInfo] = useState<BackupSummary | null>(null);
@@ -1683,6 +1692,42 @@ function SecurityTab({
   const [pendingBackup, setPendingBackup] = useState<"create" | "delete" | null>(null);
   const [deadmanDraft, setDeadmanDraft] = useState<{ seconds: number | null; scope: "history" | "keys" } | null>(null);
   const shownDeadman = deadmanDraft ?? { seconds, scope };
+
+  useEffect(() => {
+    let alive = true;
+    setBlocksLoading(true);
+    api
+      .listBlocks(token)
+      .then((list) => {
+        if (!alive) return;
+        setBlockedUsers(list);
+      })
+      .catch(() => {
+        if (alive) setBlockedUsers([]);
+      })
+      .finally(() => {
+        if (alive) setBlocksLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [token, blockedIds]);
+
+  async function handleUnblock(user: BlockedUser) {
+    setUnblockingId(user.id);
+    try {
+      if (onUnblockUser) await onUnblockUser(user.id);
+      else {
+        await api.unblockUser(token, user.id);
+        onToast("User unblocked", "success");
+      }
+      setBlockedUsers((prev) => prev.filter((u) => u.id !== user.id));
+    } catch {
+      // MainApp toast already surfaced if onUnblockUser threw.
+    } finally {
+      setUnblockingId(null);
+    }
+  }
 
   useEffect(() => {
     api
@@ -2186,6 +2231,45 @@ function SecurityTab({
             onConfirm={(password) => save(deadmanDraft.seconds, deadmanDraft.scope, password)}
             onCancel={() => setDeadmanDraft(null)}
           />
+        )}
+      </div>
+
+      {/* Blocked accounts */}
+      <div className="mb-4 rounded-lg p-4" style={{ background: "var(--bg-sidebar)" }}>
+        <div className="mb-1 text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+          Blocked accounts
+        </div>
+        <p className="mb-3 text-xs" style={{ color: "var(--text-muted)" }}>
+          Blocked people can&apos;t notify you and their messages stay hidden.
+        </p>
+        {blocksLoading ? (
+          <div className="text-xs" style={{ color: "var(--text-muted)" }}>Loading…</div>
+        ) : blockedUsers.length === 0 ? (
+          <div className="text-xs" style={{ color: "var(--text-muted)" }}>No blocked accounts.</div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {blockedUsers.map((u) => (
+              <div key={u.id} className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2" style={{ background: "var(--bg-hover)" }}>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
+                    {u.display_name}
+                  </div>
+                  <div className="truncate text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    @{u.username}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={unblockingId === u.id}
+                  onClick={() => handleUnblock(u)}
+                  className="kc-interactive rounded px-2.5 py-1 text-xs font-semibold"
+                  style={{ background: "var(--bg-input)", color: "var(--text-primary)", border: "1px solid var(--border-subtle)" }}
+                >
+                  {unblockingId === u.id ? "Unblocking…" : "Unblock"}
+                </button>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 

@@ -6,6 +6,7 @@ services:
     build:
       context: ../..
       dockerfile: server/Dockerfile
+      target: runtime-chat
     deploy:
       replicas: 1
     restart: unless-stopped
@@ -20,9 +21,29 @@ services:
       TRUSTED_PROXY_HOPS: "1"
       KIKKA_EMBEDDED_WORKER: "0"
       KIKKA_USER_ID: ""
-      LIVEKIT_ENABLED: "false"
+      LIVEKIT_ENABLED: ${LIVEKIT_ENABLED:-false}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      EMBEDS_ENABLED: ${EMBEDS_ENABLED:-false}
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_TTL: ${TURN_TTL:-86400}
+      CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
+      CLOUDFLARE_TURN_API_TOKEN: ${CLOUDFLARE_TURN_API_TOKEN:-}
+      MEILISEARCH_ENABLED: ${MEILISEARCH_ENABLED:-false}
+      MEILISEARCH_URL: ${MEILISEARCH_URL:-}
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-}
+      KLIPY_API_KEY: ${KLIPY_API_KEY:-}
+      OHIYO_OPERATOR_USER_IDS: ${OHIYO_OPERATOR_USER_IDS:-}
       MIN_FREE_DISK_BYTES: ${MIN_FREE_DISK_BYTES:-5368709120}
       MAX_UPLOAD_BYTES_PER_USER: ${MAX_UPLOAD_BYTES_PER_USER:-1073741824}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     volumes:
       - type: bind
         source: ./data
@@ -39,6 +60,11 @@ services:
       args:
         VITE_SERVER_URL: https://${OHIYO_DOMAIN:?set OHIYO_DOMAIN}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks: [backend]
 
   proxy:

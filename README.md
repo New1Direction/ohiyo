@@ -159,7 +159,10 @@ Chat development does not need AI credentials or a running Burrow worker.
 ```bash
 git clone https://github.com/New1Direction/ohiyo.git
 cd ohiyo
+make dev   # or: bash scripts/dev.sh
 ```
+
+Or run the server and client manually in two terminals:
 
 **1. Start the server** in one terminal:
 
@@ -228,7 +231,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development workflow.
 | Calls | WebRTC, optional TURN and LiveKit | [`infra/`](infra/) |
 | Quality gates | Client/server tests and browser E2E in GitHub Actions | [`e2e/`](e2e/), [workflows](.github/workflows/) |
 
-The hosted API and web app run on Railway; the public site lives on GitHub Pages.
+The hosted API and web app run on Fly.io; the public site lives on GitHub Pages.
 Self-hosting, persistent storage, secrets, and optional services are covered in
 the [deployment guide](DEPLOY.md). Back up uploads and worker journals as well as
 SQLite; database-only replication is not a complete recovery plan.

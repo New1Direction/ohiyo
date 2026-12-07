@@ -12,7 +12,7 @@
 services:
   meilisearch:
     image: getmeili/meilisearch:v1.12
-    container_name: kikkacord-meilisearch
+    container_name: ohiyo-meilisearch
     restart: unless-stopped
     ports:
       # Loopback only — the search index holds plaintext message content and must

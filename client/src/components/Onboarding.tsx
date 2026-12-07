@@ -218,9 +218,7 @@ export function Onboarding({ displayName, onCreate, onSkip, onOpenSharedLink, on
               </button>
             </div>
             <div className="ohiyo-link-entry-actions">
-              <button type="button" onClick={() => linkInputRef.current?.focus()} className="kc-interactive">Use invite</button>
-              <span aria-hidden="true">·</span>
-              <button type="button" onClick={() => linkInputRef.current?.focus()} className="kc-interactive">Open private DM</button>
+              <button type="button" onClick={() => linkInputRef.current?.focus()} className="kc-interactive">Paste invite or DM link</button>
             </div>
             {linkError && <div role="alert" className="ohiyo-link-entry-error">{linkError}</div>}
           </form>

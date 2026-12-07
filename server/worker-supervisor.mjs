@@ -42,7 +42,11 @@ export function supervise({ workerCommand, apiCommand, workerEnv, apiEnv, shutdo
     let stopping = false, remaining = 0, exitCode = 1, timer;
     const signalGroup = (child, signal) => {
       if (!child.pid) return;
-      try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      try {
+        process.kill(-child.pid, signal);
+      } catch (error) {
+        if (error.code !== 'ESRCH' && !(process.platform === 'darwin' && error.code === 'EPERM')) throw error;
+      }
     };
     const finish = () => {
       clearTimeout(timer);

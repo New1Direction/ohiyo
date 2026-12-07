@@ -122,3 +122,52 @@ async fn uploaded_image_is_served_inline_with_its_type() {
         .unwrap()
         .starts_with("inline"));
 }
+
+#[tokio::test]
+async fn uploaded_file_emits_etag_cache_control_and_supports_304() {
+    let srv = TestServer::start().await;
+    let alice = srv.register("cachealice", "password123").await;
+
+    let id = upload(
+        &srv,
+        &alice.token,
+        "cached.png",
+        "image/png",
+        b"\x89PNG\r\n\x1a\ncachetest",
+    )
+    .await;
+
+    let res = srv
+        .client
+        .get(srv.url(&format!("/files/{id}")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let etag = res
+        .headers()
+        .get("etag")
+        .expect("ETag header present")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let cc = res
+        .headers()
+        .get("cache-control")
+        .expect("Cache-Control header present")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(cc.contains("max-age=31536000"), "got: {cc}");
+    assert!(cc.contains("immutable"), "got: {cc}");
+
+    let not_mod = srv
+        .client
+        .get(srv.url(&format!("/files/{id}")))
+        .header("if-none-match", &etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_mod.status(), 304);
+    assert_eq!(not_mod.headers().get("etag").unwrap(), etag.as_str());
+}

@@ -7,9 +7,9 @@ This is the beta reliability checklist for the hosted service and Instant Server
 - GitHub Actions **Reliability Alerts** runs every 30 minutes against production:
   - `https://ohiyo.gg`
   - `https://app.ohiyo.gg`
-  - `https://ohiyo-server-production.up.railway.app/healthz`
-  - `https://ohiyo-server-production.up.railway.app/api/v1/reliability/status`
-  - `https://ohiyo-server-production.up.railway.app/api/v1/push/config`
+  - `https://api.ohiyo.gg/healthz`
+  - `https://api.ohiyo.gg/api/v1/reliability/status`
+  - `https://api.ohiyo.gg/api/v1/push/config`
 - The same workflow runs one daily Instant Server create → routed `/healthz` → delete smoke at `08:17 UTC`.
 - `scripts/status-check.sh` is the local/CI entrypoint. It checks landing/app/API/push health, confirms the app serves index JS/CSS bundles, validates reliability components, validates Web Push is enabled with a VAPID public key, and can run the Instant Server smoke.
 - GitHub Actions CI must stay green on `main`.
@@ -51,8 +51,8 @@ The webhook payload contains both `text` and `content` fields so Slack-style and
 
 ### Launch gates and safe validation
 
-Do not enable paid hosting based on green unit tests alone. The hosted Railway API
-does not implement a Railway provisioner or Fly replay routing. Confirm the chosen
+Do not enable paid hosting based on green unit tests alone. The hosted control plane
+does not auto-enable Fly Machine provisioning without `FLY_API_TOKEN`. Confirm the chosen
 control plane and wildcard community domains route to the intended Fly machine, with
 TLS, persistent storage, export/restore and externally reachable `/healthz` working.
 Run a **single control-plane process per SQLite database**: the lifecycle lock covers
@@ -181,9 +181,9 @@ Public page: `https://ohiyo.gg/status.html`
 
 Machine-readable summary:
 
-- `https://ohiyo-server-production.up.railway.app/healthz` — load balancer readiness, DB-backed.
-- `https://ohiyo-server-production.up.railway.app/api/v1/reliability/status` — component summary, no secrets/content.
-- `https://ohiyo-server-production.up.railway.app/api/v1/reliability/cost-model` — public planning cost model.
+- `https://api.ohiyo.gg/healthz` — load balancer readiness, DB-backed.
+- `https://api.ohiyo.gg/api/v1/reliability/status` — component summary, no secrets/content.
+- `https://api.ohiyo.gg/api/v1/reliability/cost-model` — public planning cost model.
 
 ## Observability
 
@@ -224,7 +224,7 @@ Do not run large load tests against production without a window and rollback pla
 See `docs/hosted-community-cost-model.md` and the live JSON endpoint:
 
 ```bash
-curl 'https://ohiyo-server-production.up.railway.app/api/v1/reliability/cost-model?communities=100&paid=20&free_active_ratio=0.15' | jq
+curl 'https://api.ohiyo.gg/api/v1/reliability/cost-model?communities=100&paid=20&free_active_ratio=0.15' | jq
 ```
 
 The model is deliberately public and approximate. Replace assumptions with actual invoice data as usage grows.

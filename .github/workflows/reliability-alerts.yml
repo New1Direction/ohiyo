@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "*/30 * * * *" # public status/app/API/push checks
+    - cron: "0 */6 * * *" # fallback sweep; primary 5m checks run in infra/monitoring CF Worker
 
 permissions:
   contents: read

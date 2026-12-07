@@ -16,10 +16,12 @@ export const ORIGIN = process.env.KIKKA_ORIGIN ?? "http://localhost:1420";
 export const SHOTS = process.env.KIKKA_SHOTS ?? "/tmp/kikka-shots";
 mkdirSync(SHOTS, { recursive: true });
 
-/** Locate the Playwright-managed "Chrome for Testing" binary (arm64/x64 mac). */
+/** Locate Playwright's Chromium binary across macOS and Linux/CI. */
 function resolveChromium() {
   if (process.env.KIKKA_CHROMIUM) return process.env.KIKKA_CHROMIUM;
-  const cache = join(process.env.HOME, "Library/Caches/ms-playwright");
+  const pwDefault = typeof chromium.executablePath === "function" ? chromium.executablePath() : "";
+  if (pwDefault && existsSync(pwDefault)) return pwDefault;
+  const cache = join(process.env.HOME || "", "Library/Caches/ms-playwright");
   for (const arch of ["chrome-mac-arm64", "chrome-mac-x64", "chrome-mac"]) {
     for (const ver of ["chromium-1223", "chromium-1224", "chromium-1187"]) {
       const p = join(cache, ver, arch, "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing");

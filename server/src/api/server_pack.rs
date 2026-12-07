@@ -311,6 +311,16 @@ pub async fn export_server_pack(
     State(state): State<AppState>,
 ) -> Result<Response, (StatusCode, String)> {
     assert_export_allowed(&state, &auth.0).await?;
+    if !state.rate.check(
+        &format!("server-pack:{}", auth.0),
+        4,
+        std::time::Duration::from_secs(600),
+    ) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many server pack exports — try again in a few minutes".into(),
+        ));
+    }
     let _db_path = sqlite_path_from_env()?;
 
     let tmp_dir =
@@ -368,9 +378,13 @@ pub async fn export_server_pack(
         (StatusCode::INTERNAL_SERVER_ERROR, e)
     })?;
 
-    let file = tokio::fs::File::open(&archive_path)
-        .await
-        .map_err(crate::api::error::internal)?;
+    let file = match tokio::fs::File::open(&archive_path).await {
+        Ok(file) => file,
+        Err(err) => {
+            tokio::fs::remove_dir_all(&tmp_dir).await.ok();
+            return Err(crate::api::error::internal(err));
+        }
+    };
     // Unix keeps the opened file handle readable after unlink; removing the temp dir here
     // avoids accumulating export packs if clients disconnect mid-download.
     tokio::fs::remove_dir_all(&tmp_dir).await.ok();

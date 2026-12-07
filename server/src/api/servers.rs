@@ -172,6 +172,13 @@ pub async fn set_server_icon(
         ));
     }
 
+    let prev_icon: Option<Option<String>> =
+        sqlx::query_scalar("SELECT icon_url FROM servers WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::api::error::internal)?;
+
     let icon_url = crate::signed_file_url(&crate::public_base_url(), &body.file_id);
     sqlx::query("UPDATE servers SET icon_url = ? WHERE id = ?")
         .bind(&icon_url)
@@ -179,6 +186,20 @@ pub async fn set_server_icon(
         .execute(&state.db)
         .await
         .map_err(crate::api::error::internal)?;
+
+    if let Some(old_id) = prev_icon
+        .flatten()
+        .as_deref()
+        .and_then(crate::api::files::file_id_in_url)
+        .filter(|old_id| old_id != &body.file_id)
+    {
+        crate::api::files::release_files_in_batches(
+            &state.db,
+            state.blob_store.as_ref(),
+            &[old_id],
+        )
+        .await;
+    }
 
     let full = fetch_full_for_user(&id, &state, &auth.0).await?;
     broadcast_full_server_to_members(&state, &id).await;
@@ -491,7 +512,7 @@ pub async fn delete_server(
         .await
         .map_err(crate::api::error::internal)?;
     tx.commit().await.map_err(crate::api::error::internal)?;
-    crate::api::files::release_files_in_batches(&state.db, &files).await;
+    crate::api::files::release_files_in_batches(&state.db, state.blob_store.as_ref(), &files).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -553,7 +574,14 @@ pub(crate) async fn broadcast_full_server_to_members(state: &AppState, server_id
             .fetch_all(&state.db)
             .await
             .unwrap_or_default();
-    for user_id in members {
+    let online_members: Vec<String> = {
+        let map = state.sessions.read().unwrap_or_else(|e| e.into_inner());
+        members
+            .into_iter()
+            .filter(|uid| map.get(uid).is_some_and(|c| !c.is_empty()))
+            .collect()
+    };
+    for user_id in online_members {
         if let Ok(full) = fetch_full_for_user(server_id, state, &user_id).await {
             broadcast_to_user(&state.sessions, &user_id, &GatewayEvent::ServerCreate(full));
         }

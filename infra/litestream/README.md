@@ -15,15 +15,16 @@ When enabled, Litestream:
 It covers the database only. Uploaded files live in `OHIYO_UPLOAD_DIR` on the volume and
 are not copied.
 
-## Enable it on Railway with Cloudflare R2 (the hosted service)
+## Enable it on Fly.io (or Docker) with Cloudflare R2
 
 1. In Cloudflare: **R2 → Create bucket** (e.g. `ohiyo-backups`), then **R2 → Manage API
    tokens → Create API token** with *Object Read & Write* on that bucket only. Note the
    access key ID, the secret access key and the S3 endpoint
    (`https://<account-id>.r2.cloudflarestorage.com`).
 
-2. Set four variables on the server service (Railway → service → Variables). They are
-   credentials: keep them out of the repo and out of chat.
+2. Set four variables on the server (`fly secrets set ... --config server/fly.toml` on
+   Fly.io, or in your container environment). They are credentials: keep them out of the
+   repo and out of chat.
 
    | Variable | Value |
    |---|---|

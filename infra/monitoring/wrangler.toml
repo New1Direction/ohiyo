@@ -1,0 +1,11 @@
+name = "ohiyo-monitor"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+LANDING_URL = "https://ohiyo.gg"
+APP_URL = "https://app.ohiyo.gg"
+API_URL = "https://api.ohiyo.gg"

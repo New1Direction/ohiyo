@@ -19,6 +19,7 @@
     <nav class="nav__links" aria-label="Main">
       <a href="/#how">How it works</a>
       <a href="/#inside">What's inside</a>
+      <a href="/#download">Get started</a>
       <a href="/#privacy">Privacy</a>
       <a href="/#mission">Mission</a>
       <a href="/#own">Run your own</a>
@@ -64,7 +65,7 @@
         <tr><td>Message padding</td><td class="us-col">Encrypted plaintext is padded into bounded buckets so small text length differences are harder to infer.</td><td class="them-col">Large messages, send timing, recipient set, and total traffic patterns are not hidden.</td></tr>
         <tr><td>Private attachments</td><td class="us-col">In encrypted chats, dropped files are encrypted client-side; server sees generic encrypted blobs instead of real file names/types.</td><td class="them-col">Uploader, destination, upload time, retention, and encrypted blob byte size are still visible to the relay.</td></tr>
         <tr><td>Desktop cache</td><td class="us-col">Sensitive desktop cache namespaces are routed through the Tauri encrypted vault allowlist.</td><td class="them-col">The web app remains constrained by browser storage. A compromised unlocked device can still expose visible content.</td></tr>
-        <tr><td>Custom homes and Tor</td><td class="us-col">You can add a self-hosted/custom Ohiyo home. Tor users can add an <code>http://…onion</code> home from Tor Browser.</td><td class="them-col">The desktop app does not yet provide a built-in SOCKS/Tor proxy switch; OS or browser routing still matters.</td></tr>
+        <tr><td>Custom homes and Tor</td><td class="us-col">In the desktop app (or a self-hosted web build configured for that host), you can connect to a self-hosted/custom Ohiyo home. Browser builds enforce a strict Content Security Policy pinned to their configured home; Tor users can open an <code>http://…onion</code> web build from Tor Browser.</td><td class="them-col">The desktop app does not yet provide a built-in SOCKS/Tor proxy switch; OS or browser routing still matters.</td></tr>
       </tbody>
     </table>
   </div>

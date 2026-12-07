@@ -50,9 +50,40 @@ export function TravelProgress({ token, id }: { token: string; id: string }) {
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
-    const refresh = async () => { try { const next = await api.burrowTravel(token, id); if (!viewSchema.safeParse(next).success) throw new Error("Invalid travel view"); if (alive) { setValue(next); setError(""); } } catch { if (alive) setError("Travel progress unavailable; displayed progress may be out of date. This does not confirm a booking or a stop."); } };
-    void refresh(); const timer = setInterval(() => void refresh(), 2000);
-    return () => { alive = false; clearInterval(timer); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let terminal = false;
+    const refresh = async () => {
+      if (!alive || terminal) return;
+      if (document.hidden) {
+        timer = setTimeout(() => { void refresh(); }, 2000);
+        return;
+      }
+      try {
+        const next = await api.burrowTravel(token, id);
+        if (!viewSchema.safeParse(next).success) throw new Error("Invalid travel view");
+        if (alive) {
+          setValue(next);
+          setError("");
+          terminal = next.terminal;
+        }
+      } catch {
+        if (alive) setError("Travel progress unavailable; displayed progress may be out of date. This does not confirm a booking or a stop.");
+      }
+      if (alive && !terminal) timer = setTimeout(() => { void refresh(); }, 2000);
+    };
+    const onVis = () => {
+      if (!document.hidden && alive && !terminal) {
+        clearTimeout(timer);
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    void refresh();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [token, id]);
   return <details className="burrow-request-details"><summary>Live fixture progress: {value?.stage.replace(/_/g, " ") ?? "checking"} (not a saved version)</summary>{error && <p role="alert">{error}</p>}{value ? <TravelResult value={value} /> : <p>Checking fixture progress…</p>}</details>;
 }

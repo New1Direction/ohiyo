@@ -160,7 +160,7 @@ pub async fn upload_file(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Result<Json<Vec<FileInfo>>, (StatusCode, String)> {
-    let upload_root = upload_dir();
+    let upload_root = state.upload_dir.clone().unwrap_or_else(upload_dir);
     tokio::fs::create_dir_all(&upload_root)
         .await
         .map_err(crate::api::error::internal)?;
@@ -259,35 +259,50 @@ pub async fn upload_file(
                 .await
                 .map_err(crate::api::error::internal)?;
 
-        let (file_id, final_path, width, height) = if let Some((id, path, w, h)) = existing {
+        let (file_id, _final_path, width, height) = if let Some((id, path, w, h)) = existing {
             // Reuse existing — remove temp.
             tokio::fs::remove_file(&tmp_path).await.ok();
             (id, path, w, h)
         } else {
             let file_id = new_id();
-            let final_path = upload_root
-                .join(&sha256[..2])
-                .join(&sha256[2..4])
-                .join(&sha256);
-            if let Some(parent) = final_path.parent() {
-                tokio::fs::create_dir_all(parent).await.ok();
-            }
-            tokio::fs::rename(&tmp_path, &final_path)
-                .await
-                .map_err(crate::api::error::internal)?;
-            tmp_guard.disarm();
 
             // Read image pixel dimensions (cheap header parse; None for non-images).
             // `imagesize::size` does synchronous file I/O, so run it on the blocking
             // pool to keep the Tokio worker free for other connections.
-            let dims_path = final_path.clone();
+            let dims_path = tmp_path.clone();
             let (w, h) =
                 match tokio::task::spawn_blocking(move || imagesize::size(&dims_path)).await {
                     Ok(Ok(dim)) => (Some(dim.width as i64), Some(dim.height as i64)),
                     _ => (None, None),
                 };
 
-            let path_str = final_path.to_string_lossy().to_string();
+            let path_str = if let Some(store) = &state.blob_store {
+                let key = format!("{}/{}/{}", &sha256[..2], &sha256[2..4], &sha256);
+                let bytes = tokio::fs::read(&tmp_path)
+                    .await
+                    .map_err(crate::api::error::internal)?;
+                store
+                    .put_bytes(&key, bytes, &sha256, &content_type)
+                    .await
+                    .map_err(|e| crate::api::error::internal(std::io::Error::other(e)))?;
+                tokio::fs::remove_file(&tmp_path).await.ok();
+                tmp_guard.disarm();
+                crate::storage::BlobStore::format_db_path(&key)
+            } else {
+                let final_path = upload_root
+                    .join(&sha256[..2])
+                    .join(&sha256[2..4])
+                    .join(&sha256);
+                if let Some(parent) = final_path.parent() {
+                    tokio::fs::create_dir_all(parent).await.ok();
+                }
+                tokio::fs::rename(&tmp_path, &final_path)
+                    .await
+                    .map_err(crate::api::error::internal)?;
+                tmp_guard.disarm();
+                final_path.to_string_lossy().to_string()
+            };
+
             sqlx::query(
                 "INSERT INTO files (id, uploader_id, filename, content_type, size_bytes, sha256, path, created_at, width, height)
                  VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -320,8 +335,6 @@ pub async fn upload_file(
             width,
             height,
         });
-
-        let _ = final_path; // suppress warning
     }
 
     Ok(Json(results))
@@ -558,7 +571,11 @@ const RELEASE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_milli
 /// separate transactions of at most [`MAX_FILES_RELEASED_PER_TX`] ids, removing each
 /// batch's blobs once it commits. A batch that fails is logged and the rest still run:
 /// the messages are already gone, so nothing would come back for those files later.
-pub(crate) async fn release_files_in_batches(db: &sqlx::SqlitePool, file_ids: &[String]) {
+pub(crate) async fn release_files_in_batches(
+    db: &sqlx::SqlitePool,
+    blob_store: Option<&crate::storage::BlobStore>,
+    file_ids: &[String],
+) {
     let mut seen = std::collections::HashSet::new();
     let unique: Vec<String> = file_ids
         .iter()
@@ -566,7 +583,7 @@ pub(crate) async fn release_files_in_batches(db: &sqlx::SqlitePool, file_ids: &[
         .cloned()
         .collect();
     for batch in unique.chunks(MAX_FILES_RELEASED_PER_TX) {
-        if let Err(e) = release_batch_retrying_while_busy(db, batch).await {
+        if let Err(e) = release_batch_retrying_while_busy(db, blob_store, batch).await {
             tracing::error!(
                 file_ids = ?batch,
                 "couldn't release files of deleted messages; they stay stored: {e}"
@@ -578,11 +595,12 @@ pub(crate) async fn release_files_in_batches(db: &sqlx::SqlitePool, file_ids: &[
 /// One release batch, tried up to [`RELEASE_BATCH_ATTEMPTS`] times while it fails busy.
 async fn release_batch_retrying_while_busy(
     db: &sqlx::SqlitePool,
+    blob_store: Option<&crate::storage::BlobStore>,
     batch: &[String],
 ) -> Result<(), sqlx::Error> {
     let mut attempt = 1;
     loop {
-        match release_batch(db, batch).await {
+        match release_batch(db, blob_store, batch).await {
             Err(e) if is_busy(&e) && attempt < RELEASE_BATCH_ATTEMPTS => {
                 attempt += 1;
                 tokio::time::sleep(RELEASE_RETRY_PAUSE).await;
@@ -592,14 +610,18 @@ async fn release_batch_retrying_while_busy(
     }
 }
 
-async fn release_batch(db: &sqlx::SqlitePool, batch: &[String]) -> Result<(), sqlx::Error> {
+async fn release_batch(
+    db: &sqlx::SqlitePool,
+    blob_store: Option<&crate::storage::BlobStore>,
+    batch: &[String],
+) -> Result<(), sqlx::Error> {
     // Take the write lock up front: the reference scans read before the first delete,
     // and a read transaction that later upgrades fails at once (no busy wait) whenever
     // another write lands in between. BEGIN IMMEDIATE waits out the busy timeout instead.
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let orphaned_blobs = delete_unreferenced_files(&mut tx, batch).await?;
     tx.commit().await?;
-    remove_blobs(orphaned_blobs).await;
+    remove_blobs(blob_store, orphaned_blobs).await;
     Ok(())
 }
 
@@ -613,8 +635,23 @@ fn is_busy(e: &sqlx::Error) -> bool {
 
 /// Remove blobs released by [`delete_unreferenced_files`], after its transaction has
 /// committed. A failure only leaks disk space, so it is logged rather than surfaced.
-pub(crate) async fn remove_blobs(paths: Vec<String>) {
+pub(crate) async fn remove_blobs(
+    blob_store: Option<&crate::storage::BlobStore>,
+    paths: Vec<String>,
+) {
     for path in paths {
+        if let Some(key) = crate::storage::BlobStore::parse_db_key(&path) {
+            if let Some(store) = blob_store {
+                if let Err(e) = store.delete_object(key).await {
+                    tracing::warn!("couldn't remove released R2 object {key}: {e}");
+                }
+            } else {
+                tracing::warn!(
+                    "couldn't remove released R2 object {key}: R2 backend not configured"
+                );
+            }
+            continue;
+        }
         if let Err(e) = tokio::fs::remove_file(&path).await {
             if e.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!("couldn't remove released upload blob {path}: {e}");
@@ -707,6 +744,19 @@ fn parse_single_byte_range(raw: &str, len: u64) -> Result<ByteRange, ()> {
 ///
 /// FOLLOW-UP: once signed URLs are enforced everywhere, gate private attachments by
 /// membership (uploader or a member of a channel/DM referencing the file).
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',').any(|candidate| {
+                let tag = candidate.trim();
+                let tag = tag.strip_prefix("W/").unwrap_or(tag).trim();
+                tag == "*" || tag == etag
+            })
+        })
+}
+
 pub async fn serve_file(
     Path(id): Path<String>,
     Query(query): Query<FileQuery>,
@@ -722,22 +772,37 @@ pub async fn serve_file(
         return Err((StatusCode::NOT_FOUND, "not found".into()));
     }
 
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT path, filename, content_type FROM files WHERE id = ?")
+    let row: Option<(String, String, String, String)> =
+        sqlx::query_as("SELECT path, filename, content_type, sha256 FROM files WHERE id = ?")
             .bind(&id)
             .fetch_optional(&state.db)
             .await
             .map_err(crate::api::error::internal)?;
 
-    let (path, filename, content_type) = row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
+    let (path, filename, content_type, sha256) =
+        row.ok_or((StatusCode::NOT_FOUND, "not found".into()))?;
 
-    let file_len = tokio::fs::metadata(&path)
-        .await
-        .map_err(|_| (StatusCode::NOT_FOUND, "file missing on disk".into()))?
-        .len();
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|_| (StatusCode::NOT_FOUND, "file missing on disk".into()))?;
+    let etag = format!("\"{sha256}\"");
+    let cache_control = if crate::require_signed_files() {
+        "private, max-age=31536000, immutable"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
+
+    if headers.get(header::RANGE).is_none() && if_none_match_matches(&headers, &etag) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, cache_control)
+            .body(Body::empty())
+            .map_err(|e| {
+                tracing::error!("serve_file: failed to build 304 response for {id}: {e}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to serve file".into(),
+                )
+            });
+    }
 
     let safe_filename: String = filename
         .chars()
@@ -765,6 +830,59 @@ pub async fn serve_file(
         )
     };
 
+    if let Some(key) = crate::storage::BlobStore::parse_db_key(&path) {
+        let store = state.blob_store.as_ref().ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "object storage backend not configured".into(),
+        ))?;
+        let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+        let resp = store.get_object(key, range_hdr).await?;
+        let status = if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        };
+        let mut builder = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, served_type)
+            .header(header::CONTENT_DISPOSITION, disposition)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, cache_control);
+        if let Some(cr) = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+        {
+            builder = builder.header(header::CONTENT_RANGE, cr);
+        }
+        if let Some(cl) = resp.content_length() {
+            builder = builder.header(header::CONTENT_LENGTH, cl.to_string());
+        }
+        let stream = futures_util::stream::try_unfold(resp, |mut r| async move {
+            match r.chunk().await {
+                Ok(Some(chunk)) => Ok(Some((chunk, r))),
+                Ok(None) => Ok(None),
+                Err(e) => Err(std::io::Error::other(e)),
+            }
+        });
+        return builder.body(Body::from_stream(stream)).map_err(|e| {
+            tracing::error!("serve_file: failed to build R2 response for {id}: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to serve file".into(),
+            )
+        });
+    }
+
+    let file_len = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "file missing on disk".into()))?
+        .len();
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "file missing on disk".into()))?;
+
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -785,7 +903,9 @@ pub async fn serve_file(
         })
         .header(header::CONTENT_TYPE, served_type)
         .header(header::CONTENT_DISPOSITION, disposition)
-        .header(header::ACCEPT_RANGES, "bytes");
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache_control);
 
     let body = if let Some(ByteRange { start, end }) = range {
         file.seek(std::io::SeekFrom::Start(start))

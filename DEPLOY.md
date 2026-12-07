@@ -12,7 +12,7 @@ Apple Developer enrollment is not required to use the web app.
 
 ```
 ┌─────────────────────────┐         ┌──────────────────────────────────┐
-│  Ohiyo.app / .msi   │  HTTPS  │  Railway or Fly.io               │
+│  Ohiyo.app / .msi   │  HTTPS  │  Fly.io (or Docker Compose host) │
 │  (Tauri desktop client) │ ──────▶ │  • axum server  (Docker)         │
 │  React bundle inside     │   WSS   │  • SQLite + uploads (volume)     │
 │  a native window         │ ◀─────▶ │  • call relay (TURN, optional)   │
@@ -20,8 +20,8 @@ Apple Developer enrollment is not required to use the web app.
 ```
 
 - **Backend host:** any host that runs a Docker image with one persistent volume.
-  ohiyo.gg runs on Railway ([§1](#1-deploy-the-backend)); the repo also ships a
-  `fly.toml` for Fly.io. Either way it is a single machine with a persistent volume.
+  The repo ships `server/fly.toml` for Fly.io ([§1](#1-deploy-the-backend)); either
+  way it is a single machine with a persistent volume at `/data`.
 - **Self-hosting:** the [single-host Compose baseline](docs/self-hosting.md) keeps
   AI off by default and includes whole-volume backup, restore and upgrade procedures.
 - **Signing:** the published v0.3.1 Mac installers fail Gatekeeper. New native
@@ -41,57 +41,35 @@ Both Dockerfiles require the **repository root as their build context**: the cli
 imports `brand/kikka-chinchilla-clean.png`, and the server embeds `.agents/skills/`.
 For local builds, run `docker build -f server/Dockerfile .` or
 `docker build -f client/Dockerfile .` from the repo root. The root `.dockerignore`
-and `.railwayignore` allow only build inputs, excluding local secrets, databases,
-uploads and build artifacts. Keep their allowlists in sync when adding build inputs;
+allows only build inputs, excluding local secrets, databases, uploads, and build
+artifacts. Keep its allowlist in sync when adding build inputs;
 `client/.env.production` is deliberately included and must contain only public config.
 
-### Railway (what ohiyo.gg runs on)
+### Fly.io (hosted production target)
 
-From the repo root, with the Railway CLI logged in. Create a project, a service for the
-server and a volume mounted at `/data` (`railway volume add`, or the dashboard).
-In each service's **Settings**, leave **Root Directory** at `/` (not `server/` or
-`client/`) and explicitly configure these build/deploy fields:
-
-| Service | Dockerfile path | Health check | Timeout |
-| --- | --- | --- | --- |
-| `ohiyo-server` | `server/Dockerfile` | `/healthz` | 120 seconds |
-| `ohiyo-web` | `client/Dockerfile` | `/` | 60 seconds |
-
-Set one replica and an `ALWAYS` restart policy; the API must not overlap two
-instances on its SQLite volume. On the current Railway API, `railwayConfigFile`
-is deprecated and rejects updates. The builder enum also no longer accepts
-`DOCKERFILE`: use the direct `dockerfilePath` setting (with builder `RAILPACK`)
-and verify the build logs actually select that Dockerfile. The nested
-`server/railway.json` and `client/railway.json` retain the intended settings as
-references, but do not assume the platform applies them automatically.
-
-Clear any old `RAILWAY_DOCKERFILE_PATH` override pointing to `Dockerfile`. If using
-Git-triggered deploys with watch paths, include `.agents/skills/**` for the server
-and `brand/**` for the web app, as well as each service's own directory and the root
-ignore files. These service settings are required even for CLI uploads; Railway
-does not select a Dockerfile from the `--service` name. Read back the effective
-settings before uploading. Then:
+From the repo root, with the Fly CLI logged in. Create an app using `server/fly.toml`
+and attach a single persistent volume mounted at `/data`:
 
 ```bash
+fly apps create ohiyo
+fly volumes create ohiyo_data --region iad --size 10
+
 # Required: the server REFUSES to start in release without JWT_SECRET and PUBLIC_BASE_URL.
-railway variable set --service ohiyo-server \
+fly secrets set \
   JWT_SECRET="$(openssl rand -base64 48)" \
-  PUBLIC_BASE_URL="https://<your-service>.up.railway.app" \
-  OHIYO_OPERATOR_USER_IDS="<your-user-id>" \
-  RAILWAY_RUN_UID=0 PORT=3000 BIND_ADDR=0.0.0.0:3000 TRUSTED_PROXY_HOPS=2
+  PUBLIC_BASE_URL="https://api.ohiyo.gg" \
+  OHIYO_OPERATOR_USER_IDS="<your-user-id>"
 
-# Build server/Dockerfile on Railway and wait for the health check (/healthz).
-railway up . --path-as-root --service ohiyo-server --ci
-
-curl https://<your-service>.up.railway.app/healthz     # -> ok
+fly deploy --config server/fly.toml
+curl https://api.ohiyo.gg/healthz     # -> ok
 ```
 
 `OHIYO_OPERATOR_USER_IDS` is a comma-separated list of user ids. Only those accounts can
-run Discord imports or change an Instant Server's tier; unset means nobody can. Why the
-other variables are set the way they are is under
-[Railway settings and gotchas](#railway-settings-and-gotchas).
+run Discord imports or change an Instant Server's tier; unset means nobody can. See
+[Hosted runtime settings](#hosted-runtime-settings) for proxy, volume, and web deploy
+notes.
 
-### Optional cohosted school-practice worker (Railway API service only)
+### Optional cohosted school-practice worker
 
 The server image includes **Node.js 26** and the actual **Pi 1.3.0** worker,
 installed from `worker/package-lock.json` with `npm ci --ignore-scripts --omit=dev`.
@@ -132,7 +110,7 @@ After those files and authorized routes exist, set these **on `ohiyo-server`, no
 `ohiyo-web`**, in addition to all existing production variables:
 
 ```bash
-railway variable set --service ohiyo-server \
+fly secrets set \
   KIKKA_EMBEDDED_WORKER=1 \
   KIKKA_RUNTIME=pi \
   KIKKA_USER_ID='*' \
@@ -151,7 +129,7 @@ and worker; the example generates 64 hex characters. Preserve the value after
 initial provisioning: it also protects saved worker subscription accounts. Never
 put it in public Vite variables. The directory defaults to `/data/kikka` if unset;
 any different directory is rejected in embedded mode. Ensure `/data` is writable
-by the service user (`RAILWAY_RUN_UID=0` as above), and preserve/back up the whole
+by the container service user, and preserve/back up the whole
 volume, including worker journals. Litestream backs up the API SQLite database,
 **not** the worker's other databases/files. If changing either port, keep the
 loopback URLs consistent with `KIKKA_WORKER_PORT` and the API's `BIND_ADDR` port.
@@ -261,41 +239,25 @@ Login, registration and other limits are keyed on the client's address.
 - **Local Discrawl import** reads media only from `OHIYO_DISCRAWL_MEDIA_ROOT`; the
   request can no longer choose the folder.
 
-### Railway settings and gotchas
+### Hosted runtime settings
 
-The hosted service runs on Railway from `server/Dockerfile`, with `/healthz` as
-its health check. Configure those direct service settings as described above;
-the nested JSON is a reference, not proof of the platform's effective config.
-Settings that differ from Fly:
+The hosted server builds from `server/Dockerfile` (`server/fly.toml`), with
+`/healthz` as its health check:
 
-- A volume mounted at `/data`, and `RAILWAY_RUN_UID=0`: Railway mounts volumes as
-  root and the image otherwise runs as an unprivileged user that cannot write there.
-- `PORT=3000` (and `BIND_ADDR=0.0.0.0:3000`) so Railway routes to the server's port.
-- `TRUSTED_PROXY_HOPS=2`. Railway sends `X-Forwarded-For: <client>, <its edge>` and
-  discards any value the client sent, so the client is the second entry from the
-  right. With `1` every request is keyed on an edge address and the limits never
-  trigger.
-- Check the volume's write speed once after creating it. One volume we were given
-  took 0.3 to 15 seconds per `fsync`, which stalls any request that hits a SQLite
-  checkpoint; a second volume in the same region took about 25 ms. From
-  `railway ssh`: `dd if=/dev/zero of=/data/.probe bs=4k count=8 conv=fsync` a few
-  times, then delete the file. If it is slow, attach a new volume.
+- Run **one** instance only so multiple processes never contend on the SQLite volume.
+- Keep `TRUSTED_PROXY_HOPS` aligned with your reverse proxy chain (default `1` on Fly)
+  so per-client rate limiting reads the real client address instead of a shared edge IP.
 - Instant Servers are provisioned through Fly Machines. Without `FLY_API_TOKEN` a
   release build refuses to create them, and the paid plan isn't sold either (Stripe
   settings: `GO-LIVE.md` §3b).
 
-**The web app** runs as a second Railway service from `client/Dockerfile`: it builds
-the Vite bundle (the backend address comes from `client/.env.production`) and serves it
-with Caddy, which sets the same security headers as `client/public/_headers` does on
-Cloudflare Pages. To ship an app update:
+**The web app** builds from `client/Dockerfile` (baking `VITE_SERVER_URL` from
+`client/.env.production`) and serves the bundle with Caddy (`client/Caddyfile`), which
+sets the same security headers as `client/public/_headers`. To ship an app update:
 
 ```bash
-scripts/deploy-web.sh    # uploads repo root, builds client/Dockerfile, updates OHIYO_EXPECTED_APP_BUNDLE
+scripts/deploy-web.sh    # builds client/Dockerfile and updates OHIYO_EXPECTED_APP_BUNDLE
 ```
-
-`app.ohiyo.gg` is a custom domain on that service; its DNS records live at the
-registrar (a CNAME to the target Railway shows, plus a `_railway-verify` TXT record).
-Custom domains have to be added in the Railway dashboard; the CLI's login cannot.
 
 ### Rolling back
 
@@ -318,9 +280,6 @@ The `/data` volume holds the SQLite DB: **all** messages (ciphertext for encrypt
 and group chats, readable text for everything else) *and* the encrypted `key_backups`
 blobs. Losing it is unrecoverable, so back it up.
 
-- **Railway volumes.** Nothing here is set up for you. Check what your Railway plan
-  offers for volume backups before relying on them, and use the Litestream option
-  below, which works on any host.
 - **Fly volume snapshots (Fly only; baseline, automatic).** Fly snapshots every volume
   daily and keeps them ~5 days by default. Extend retention and *practice a
   restore* before you need one:
@@ -348,8 +307,7 @@ where `sig` is derived from `JWT_SECRET` and the file id. **Enforcement is OFF b
 default**, so this changes nothing unless you opt in:
 
 ```bash
-fly secrets set OHIYO_REQUIRE_SIGNED_FILES=true                          # Fly
-railway variable set --service ohiyo-server OHIYO_REQUIRE_SIGNED_FILES=true  # Railway
+fly secrets set OHIYO_REQUIRE_SIGNED_FILES=true
 # "1" also works; unset/anything else = off
 ```
 
@@ -384,9 +342,9 @@ directly whenever it can and only uses the relay when that fails.
 2. Set both on the server:
 
 ```bash
-railway variables --service ohiyo-server \
-  --set CLOUDFLARE_TURN_KEY_ID="<Turn Token ID>" \
-  --set CLOUDFLARE_TURN_API_TOKEN="<API Token>"
+fly secrets set \
+  CLOUDFLARE_TURN_KEY_ID="<Turn Token ID>" \
+  CLOUDFLARE_TURN_API_TOKEN="<API Token>"
 ```
 
 On each call the server asks Cloudflare for credentials that last `TURN_TTL` seconds
@@ -408,7 +366,6 @@ The coturn config already lives in `infra/coturn/`.
 
 ```bash
 cd server
-# On Railway, set the same three values with `railway variable set`.
 fly secrets set \
   TURN_SECRET="<same as coturn static-auth-secret>" \
   TURN_URLS="turn:turn.ohiyo-<you>.com:3478?transport=udp" \

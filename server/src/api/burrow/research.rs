@@ -59,6 +59,29 @@ pub async fn get(
     AuthUser(user, _): AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, Error> {
+    let task = owned(&s, &user, &id).await?;
+    // Fast read-only path: when a workspace already exists and no final_message events
+    // await ingestion, avoid the global lifecycle mutex and BEGIN IMMEDIATE write lock.
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT workspace FROM burrow_research WHERE task_id=?")
+            .bind(&task.id)
+            .fetch_optional(&s.db)
+            .await
+            .map_err(internal)?;
+    if let Some(saved) = saved {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM burrow_agent_events e JOIN burrow_agent_runs r ON r.id=e.run_id WHERE r.task_id=? AND json_extract(e.event,'$.type')='final_message' AND NOT EXISTS(SELECT 1 FROM burrow_research_ingested i WHERE i.run_id=e.run_id AND i.seq=e.seq))",
+        )
+        .bind(&id)
+        .fetch_one(&s.db)
+        .await
+        .map_err(internal)?;
+        if !pending {
+            let w: Value = serde_json::from_str(&saved).map_err(internal)?;
+            return Ok(Json(w));
+        }
+    }
+
     let _lifecycle = s.instance_lifecycle.lock().await;
     let task = owned(&s, &user, &id).await?;
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;

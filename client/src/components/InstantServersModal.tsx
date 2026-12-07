@@ -116,6 +116,7 @@ export function InstantServersModal({ token, onAddHome, onToast, onClose }: Prop
 
   async function create(e: FormEvent) {
     e.preventDefault();
+    if (readiness.provisioner === "off") return;
     const trimmed = name.trim();
     if (!trimmed) return;
     await run("create", () => api.createInstance(trimmed, token), (inst) => {
@@ -180,6 +181,11 @@ export function InstantServersModal({ token, onAddHome, onToast, onClose }: Prop
           </button>
         </div>
 
+        {readiness.provisioner === "off" && (
+          <div role="status" className="rounded-2xl px-3 py-2 text-sm leading-6" style={{ background: "var(--bg-channel)", border: "1px solid var(--bg-hover)", color: "var(--text-muted)" }}>
+            <b style={{ color: "var(--text-secondary)" }}>Instant Server hosting is not enabled on this server yet.</b> You can still manage self-hosted homes or export an existing server template.
+          </div>
+        )}
         {readiness.provisioner === "simulated" && (
           <div role="status" className="rounded-2xl px-3 py-2 text-sm leading-6" style={{ background: "color-mix(in oklch, var(--warning) 14%, var(--bg-channel))", border: "1px solid color-mix(in oklch, var(--warning) 45%, transparent)", color: "var(--text-primary)" }}>
             <b>Development server.</b> Servers here are simulated: no machine really runs, so nothing on this home is kept on, paid plan or not.
@@ -206,10 +212,11 @@ export function InstantServersModal({ token, onAddHome, onToast, onClose }: Prop
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={64}
+              disabled={readiness.provisioner === "off"}
               placeholder="Community name"
               className="kc-field min-h-12 px-3.5 py-3 text-sm outline-none"
             />
-            <button type="submit" disabled={!name.trim() || busy === "create"} className="kc-cta inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-lg sm:min-w-[190px]" style={{ opacity: name.trim() && busy !== "create" ? 1 : 0.58 }}>
+            <button type="submit" disabled={readiness.provisioner === "off" || !name.trim() || busy === "create"} className="kc-cta inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold shadow-lg sm:min-w-[190px]" style={{ opacity: readiness.provisioner !== "off" && name.trim() && busy !== "create" ? 1 : 0.58 }}>
               {busy === "create" && <span className="h-2 w-2 rounded-full" style={{ background: "currentColor", animation: "kc-pulse-dot 900ms ease-in-out infinite" }} />}
               {busy === "create" ? "Creating home…" : "Create free server →"}
             </button>

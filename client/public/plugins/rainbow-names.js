@@ -1,12 +1,10 @@
 /**
  * Rainbow Names Plugin for Ohiyo
  *
- * Install URL: http://localhost:5173/plugins/rainbow-names.js
- *
- * Injects CSS that cycles message author names through rainbow colors.
- * Demonstrates CSS injection via user-installable plugins.
+ * Install via Settings -> Plugins using this file's URL (/plugins/rainbow-names.js).
+ * Runs in Ohiyo's isolated Worker plugin sandbox and injects animated CSS for author names.
  */
-export default {
+self.kikkacord.definePlugin({
   id: "rainbow-names",
   name: "Rainbow Names",
   description: "Cycles chat author names through vivid rainbow colors.",
@@ -29,4 +27,4 @@ export default {
       -webkit-animation: kk-rainbow 4s linear infinite !important;
     }
   `,
-};
+});

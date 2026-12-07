@@ -68,6 +68,7 @@ pub fn router() -> Router<AppState> {
         .route("/burrow/model-routing/connections/{id}", delete(burrow::routing::delete))
         .route("/burrow/internal/model-access", post(burrow::routing::access))
         .route("/burrow/tasks", post(burrow::create))
+        .route("/burrow/tasks/{id}", delete(burrow::delete_task))
         .route("/burrow/tasks/{id}/run", post(burrow::run))
         .route("/burrow/tasks/{id}/result", patch(burrow::edit))
         .route("/burrow/tasks/{id}/context", get(burrow::context::get))

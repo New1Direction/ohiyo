@@ -32,7 +32,13 @@ export default function ResearchWorkspace({ enabled, hasManualEdits, token, task
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
+      if (!alive) return;
+      if (document.hidden && initialized.current) {
+        if (running) timer = setTimeout(() => { void refresh(); }, 3000);
+        return;
+      }
       try {
         const next = await api.researchWorkspace(token, taskId);
         if (alive) {
@@ -40,10 +46,22 @@ export default function ResearchWorkspace({ enabled, hasManualEdits, token, task
           setWorkspace(current => !current || next.version >= current.version ? next : current);
         }
       } catch { if (alive) setError("Couldn’t refresh the saved workspace. Displayed records may be out of date."); }
+      if (alive && running) timer = setTimeout(() => { void refresh(); }, 3000);
     };
-    void refresh(); const timer = setInterval(() => void refresh(), 3000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [enabled, token, taskId]);
+    const onVis = () => {
+      if (!document.hidden && alive && running) {
+        clearTimeout(timer);
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    void refresh();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [enabled, token, taskId, running]);
   function edit(change: ResearchChange) {
     if (!workspace || busy || draft) return;
     setDraft({ version: workspace.version, change }); setError(""); setNotice(""); setConflict(false);

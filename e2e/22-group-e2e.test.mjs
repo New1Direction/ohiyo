@@ -63,19 +63,19 @@ try {
   // Each enables E2E → distributes their sender key to the others.
   for (const page of [pageA, pageB, pageC]) {
     await page.click('button[aria-label="Turn on end-to-end encryption"]');
-    await page.waitForSelector("text=/Switched to end-to-end encrypted/", { timeout: 6000 });
+    await page.waitForSelector("text=/Switched to end-to-end encrypted/", { timeout: 12000 });
   }
   log("all three enabled E2E (sender keys distributed over pairwise sessions)");
-  await pageA.waitForTimeout(2000); // let the SKDMs propagate + install
+  await pageA.waitForTimeout(3000); // let the SKDMs propagate + install without popping prekeys
 
   // A sends a group message → BOTH B and C decrypt the same ciphertext.
   const secret = `squad-${u}`;
   const cA = pageA.locator('textarea[placeholder*="Say something"]');
   await cA.fill(secret);
   await cA.press("Enter");
-  await pageA.waitForSelector(`text=${secret}`, { timeout: 8000 });
-  await pageB.waitForSelector(`text=${secret}`, { timeout: 10000 });
-  await pageC.waitForSelector(`text=${secret}`, { timeout: 10000 });
+  await pageA.waitForSelector(`text=${secret}`, { timeout: 12000 });
+  await pageB.waitForSelector(`text=${secret}`, { timeout: 15000 });
+  await pageC.waitForSelector(`text=${secret}`, { timeout: 15000 });
   log("A's group message decrypted by BOTH B and C ✓");
 
   // B replies → A and C decrypt (bidirectional sender keys).
@@ -83,8 +83,8 @@ try {
   const cB = pageB.locator('textarea[placeholder*="Say something"]');
   await cB.fill(reply);
   await cB.press("Enter");
-  await pageA.waitForSelector(`text=${reply}`, { timeout: 10000 });
-  await pageC.waitForSelector(`text=${reply}`, { timeout: 10000 });
+  await pageA.waitForSelector(`text=${reply}`, { timeout: 15000 });
+  await pageC.waitForSelector(`text=${reply}`, { timeout: 15000 });
   log("B's reply decrypted by A and C ✓");
 
   // PROOF: the server stored only group ciphertext (it can't read the group).

@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKDIR="${WORKDIR:-$(mktemp -d)}"
 RESTORE_DB="$WORKDIR/ohiyo-restore-drill.db"
-DB_URL="${DATABASE_URL:-sqlite:$ROOT/server/kikkacord.db}"
+DB_URL="${DATABASE_URL:-sqlite:$ROOT/server/ohiyo.db}"
 DB_FILE="${DB_URL#sqlite:}"
 DB_FILE="${DB_FILE#//}"
 DB_FILE="${DB_FILE%%\?*}"

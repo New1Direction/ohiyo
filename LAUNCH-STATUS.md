@@ -71,17 +71,15 @@ distribution. The older dated sections below are historical, not current certifi
   iOS or Android qualification. Confirm the family's target platforms before
   promising downloads.
 - Public web/API health, bundle asset availability and Web Push configuration
-  checks pass. Both the served web bundle and released ARM client still target
-  `https://ohiyo-server-production.up.railway.app`. No production accounts were
+  checks pass against `https://api.ohiyo.gg`. No production accounts were
   created and no real-network calls or notification deliveries were tested.
 - The local restore drill had omitted committed SQLite WAL transactions. Its
   replacement uses SQLite's read-only-source backup API; a regression proves
   committed messages are restored, pending writes excluded and the source left
   unchanged. This does **not** establish production backup configuration or a
   successful production-replica restore. That restore is still a release gate.
-- A lost password cannot currently be reset. Linking from an already signed-in
-  device is a limited workaround, not account recovery after all sessions are lost.
-  Resolve this before recommending Ohiyo as a family's only messenger.
+- A dedicated single-use password-recovery code flow (`Settings → Account` and
+  `"Forgot your password?"`) is now implemented alongside linked-device recovery.
 - Burrow coding remains an operator-provisioned pilot. No live-model coding or
   isolated production-computer qualification has been completed. Ohiyo remains
   chat; Burrow is a separate agent surface.
@@ -181,9 +179,9 @@ After the deploy, confirm with `curl -sI https://app.ohiyo.gg | grep -i -E
 - Fly provisioning secrets for Instant Servers are deployed and wildcard `*.ohiyo.gg` reaches the router.
 - Production Instant Server smoke passed on 2026-07-03 (failing now, see "Open
   problems"): a temporary instance at `https://reliability-smoke-02627b.ohiyo.gg/healthz` returned `ok`, then cleanup deleted the machine/volume/registry row.
-- Local backup restore drill passed: copied `server/kikkacord.db`, `PRAGMA integrity_check` returned `ok`, and core tables/counts were readable.
+- Local backup restore drill passed: copied `server/ohiyo.db`, `PRAGMA integrity_check` returned `ok`, and core tables/counts were readable.
 - Landing site has Privacy, Terms, robots.txt, sitemap.xml, and security.txt.
-- Working tree is clean; deferred pitch/demo artifacts are preserved in `stash@{0}` (`defer launch marketing and demo artifacts`).
+- Desktop macOS packaging now specifies `minimumSystemVersion: "11.0"`.
 
 ## Remaining launch operator setup
 
@@ -208,8 +206,7 @@ After the deploy, confirm with `curl -sI https://app.ohiyo.gg | grep -i -E
    - `APPLE_PASSWORD`
    - `APPLE_TEAM_ID`
 2. Run the Release workflow and verify notarized Apple Silicon + Intel DMGs on a clean Mac.
-3. Flip `macDownloadsTrusted` in `site/app.js` to `true` only after verification.
-4. Re-enable direct Mac download copy on the landing page.
+3. Update `site/index.html` and desktop download copy only after notarized builds are verified.
 
 ## Final smoke commands
 

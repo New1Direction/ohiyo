@@ -75,7 +75,7 @@ function EyeIcon({ off }: { off: boolean }) {
   );
 }
 
-export function AuthScreen({ home, onAuth }: Props) {
+export function AuthScreen({ home, homes, onAuth, onSwitchHome, onAddHome }: Props) {
   const [mode, setMode] = useState<Mode>("login");
   const [recovering, setRecovering] = useState(false);
   // The hour is read once, when the door opens.
@@ -270,7 +270,7 @@ export function AuthScreen({ home, onAuth }: Props) {
                 : mode === "login" ? scene.greeting : mode === "register" ? "Join Ohiyo" : "Link this device"}
             </h1>
             <p className="ohiyo-door__line">
-              {recovering ? "Use the account recovery code you saved in Settings → My account." : challenge !== null
+              {recovering ? "Use the account recovery code you saved in Settings → Account." : challenge !== null
                 ? useRecovery
                   ? "Type one of the recovery codes you saved when you turned on two-factor sign-in."
                   : "Open your authenticator app and type the 6-digit code for Ohiyo."
@@ -614,6 +614,30 @@ export function AuthScreen({ home, onAuth }: Props) {
                 </button>
               </p>
             )}
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: "var(--text-muted)" }}>
+              <span>Home:</span>
+              {homes.length > 1 ? (
+                <select
+                  aria-label="Ohiyo home"
+                  value={home.id}
+                  disabled={loading}
+                  onChange={(e) => onSwitchHome(e.target.value)}
+                  className="rounded px-1.5 py-0.5 text-xs"
+                  style={{ background: "var(--bg-input)", color: "var(--text-primary)", border: "1px solid var(--bg-hover)" }}
+                >
+                  {homes.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span style={{ color: "var(--text-secondary)", fontWeight: 600 }}>{home.name}</span>
+              )}
+              <button type="button" disabled={loading} onClick={onAddHome} className="ohiyo-door__link text-xs">
+                Use another server
+              </button>
+            </p>
           </div>
 
           <p className="ohiyo-door__trust" aria-label="Optional end-to-end encrypted DMs. No ads. No tracking. Yours.">

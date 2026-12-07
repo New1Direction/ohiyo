@@ -154,8 +154,12 @@ export function useWebRTC(cb: WebRTCCallbacks) {
       const sender = pc.getSenders().find((s) => s.track?.kind === "video");
       if (sender) {
         void sender.replaceTrack(activeScreenVideo).then(() => {
-          const bitrate = screenShareBitrateRef.current;
-          if (bitrate) void applySenderBitrate(sender, bitrate);
+          const base = screenShareBitrateRef.current;
+          if (base) {
+            const divisor = Math.max(1, pcsRef.current.size);
+            const scaled = Math.max(1_500_000, Math.floor(base / divisor));
+            void applySenderBitrate(sender, scaled);
+          }
         }).catch(() => {});
       }
     }
@@ -190,9 +194,19 @@ export function useWebRTC(cb: WebRTCCallbacks) {
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
-        // Crank up quality once connected. Mesh: clamp by peer count.
+        // Crank up quality once connected. Mesh: clamp by peer count, but never
+        // clobber an active screen-share sender profile with camera 720p settings.
         const peerCount = pcsRef.current.size + 1;
-        void applyVideoProfile(pc, CAMERA_720P, "maintain-framerate", peerCount);
+        const activeScreen = screenStreamRef.current?.getVideoTracks()[0];
+        if (activeScreen && activeScreen.readyState === "live" && screenShareBitrateRef.current) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+          if (sender) {
+            const scaled = Math.max(1_500_000, Math.floor(screenShareBitrateRef.current / Math.max(1, peerCount - 1)));
+            void applySenderBitrate(sender, scaled);
+          }
+        } else {
+          void applyVideoProfile(pc, CAMERA_720P, "maintain-framerate", peerCount);
+        }
         void raiseAudioBitrate(pc);
       } else if (pc.connectionState === "failed") {
         try { pc.restartIce(); } catch { /* older browsers */ }
@@ -657,12 +671,14 @@ export function useWebRTC(cb: WebRTCCallbacks) {
       screenStreamRef.current = display;
       screenShareBitrateRef.current = preset.maxBitrate;
 
-      // Swap the screen video onto every sender (no renegotiation) + apply bitrate.
+      // Swap the screen video onto every sender (no renegotiation) + clamp bitrate by peer count.
+      const divisor = Math.max(1, pcsRef.current.size);
+      const perPeerBitrate = Math.max(1_500_000, Math.floor(preset.maxBitrate / divisor));
       for (const { pc } of pcsRef.current.values()) {
         const sender = pc.getSenders().find((s) => s.track?.kind === "video");
         if (sender) {
           await sender.replaceTrack(screenTrack).catch(() => {});
-          await applySenderBitrate(sender, preset.maxBitrate);
+          await applySenderBitrate(sender, perPeerBitrate);
         }
       }
 
@@ -737,5 +753,12 @@ export function useWebRTC(cb: WebRTCCallbacks) {
   };
 }
 
-export type UseWebRTCReturn = ReturnType<typeof useWebRTC>;
+export type AttachableVideoTrack = {
+  attach: (el: HTMLMediaElement) => HTMLMediaElement;
+  detach: (el: HTMLMediaElement) => HTMLMediaElement;
+};
+
+export type UseWebRTCReturn = ReturnType<typeof useWebRTC> & {
+  remoteVideoTracks?: ReadonlyMap<string, AttachableVideoTrack>;
+};
 export type { PeerQuality };

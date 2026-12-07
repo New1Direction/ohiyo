@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createModels } from '@earendil-works/pi-ai/models';
@@ -110,11 +112,13 @@ test('Stop cancels computer work, even when engine ignores abort, without preten
 });
 
 test('coding Pi loop fixes a real fixture repository, executes failing then passing tests and returns its diff', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'burrow-coding-repo-'));
+  const directory = await mkdtemp(join(realpathSync(tmpdir()), 'burrow-coding-repo-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const backend = new ImOrbComputerBackend({ binary: '/usr/local/bin/bun', home: join(directory, 'home'), repo: directory,
-    command: ['/usr/local/bin/bun', resolve('test/fixtures/imorb-resource-cli.mjs')],
-    dockerCommand: ['/usr/local/bin/bun', resolve('test/fixtures/imorb-resource-cli.mjs'), 'docker'] });
+  let bunBin = '/usr/local/bin/bun';
+  try { bunBin = execFileSync('which', ['bun'], { encoding: 'utf8' }).trim() || bunBin; } catch { /* fallback */ }
+  const backend = new ImOrbComputerBackend({ binary: bunBin, home: join(directory, 'home'), repo: directory,
+    command: [bunBin, resolve('test/fixtures/imorb-resource-cli.mjs')],
+    dockerCommand: [bunBin, resolve('test/fixtures/imorb-resource-cli.mjs'), 'docker'] });
   backend.engines.push(new CodingEngine({ transport: backend }));
   backend.capabilities = () => ({ features: ['files.read', 'files.write', 'shell'] });
   const before = 'export const subtract = (a, b) => a + b;\n';

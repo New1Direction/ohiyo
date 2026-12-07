@@ -192,9 +192,10 @@ function StrokeIcon({ d, size = 20 }: { d: string; size?: number }) {
 
 // ── A single participant tile ──────────────────────────────────────────────────
 function VideoTile({
-  stream, name, avatarUrl, muted, deafened, video, screen, isSelf, quality, volume, onVolumeChange,
+  stream, attachTrack, name, avatarUrl, muted, deafened, video, screen, isSelf, quality, volume, onVolumeChange,
 }: {
   stream: MediaStream | null;
+  attachTrack?: { attach: (el: HTMLMediaElement) => HTMLMediaElement; detach: (el: HTMLMediaElement) => HTMLMediaElement } | null;
   name: string;
   avatarUrl: string | null;
   muted: boolean;
@@ -208,21 +209,29 @@ function VideoTile({
   onVolumeChange?: (volume: number) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const showVideo = (video || screen) && !!stream;
+  const showVideo = (video || screen) && (!!stream || !!attachTrack);
   const { level, speaking } = useAudioLevel(stream, !!stream && !muted);
   const reducedMotion = prefersReducedMotion();
 
   useEffect(() => {
     const videoEl = videoRef.current;
-    if (videoEl) {
-      videoEl.srcObject = showVideo ? stream : null;
-      videoEl.volume = 0;
-    }
-
-    return () => {
+    if (!videoEl || !showVideo) {
       if (videoEl) videoEl.srcObject = null;
+      return;
+    }
+    videoEl.volume = 0;
+    if (!isSelf && attachTrack) {
+      attachTrack.attach(videoEl);
+      return () => {
+        attachTrack.detach(videoEl);
+        videoEl.srcObject = null;
+      };
+    }
+    videoEl.srcObject = stream;
+    return () => {
+      videoEl.srcObject = null;
     };
-  }, [stream, showVideo]);
+  }, [stream, attachTrack, showVideo, isSelf]);
 
 
   return (
@@ -681,7 +690,7 @@ function ScreenShareParticipantChip({
 }
 
 export function CallOverlay({ webrtc, currentUser, channelName, callKind = "voice", pushToTalk = null, ringing = false }: Props) {
-  const { localStream, remoteStreams, participants, self, callState, quality } = webrtc;
+  const { localStream, remoteStreams, remoteVideoTracks, participants, self, callState, quality } = webrtc;
   const heading = callHeading(callKind, channelName);
   const [minimized, setMinimized] = useState(false);
   const phoneLayout = usePhoneCallLayout();
@@ -828,6 +837,7 @@ export function CallOverlay({ webrtc, currentUser, channelName, callKind = "voic
     <VideoTile
       key={person.id}
       stream={person.stream}
+      attachTrack={person.isSelf ? null : remoteVideoTracks?.get(person.id) ?? null}
       name={person.name}
       avatarUrl={person.avatarUrl}
       muted={person.muted}

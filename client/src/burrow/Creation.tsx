@@ -9,9 +9,26 @@ import "./creation.css";
 
 type Result = { page: { title: string; spec: { elements: Record<string, unknown> } } | null; messages: { role: string; text: string }[]; can_undo: boolean; example: boolean };
 
+function parseResult(raw: string): Result {
+  try {
+    const parsed = JSON.parse(raw) as Partial<Result> | null;
+    if (parsed && typeof parsed === "object") {
+      return {
+        page: parsed.page ?? null,
+        messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+        can_undo: Boolean(parsed.can_undo),
+        example: Boolean(parsed.example),
+      };
+    }
+  } catch {
+    // Fall back safely when a saved task holds empty or corrupted JSON.
+  }
+  return { page: null, messages: [], can_undo: false, example: false };
+}
+
 export default function Creation({ task, token, canRun, service, onUpdate, onDirtyChange }: { task: BurrowTask; token: string; canRun: boolean; service: string | null; onUpdate: (task: BurrowTask) => void; onDirtyChange: (dirty: boolean) => void }) {
   const selectionRoot = useRef<HTMLElement>(null);
-  const result = JSON.parse(task.result) as Result;
+  const result = parseResult(task.result);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

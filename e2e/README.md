@@ -7,7 +7,7 @@ full client↔server↔gateway round trip.
 ## Suites
 
 Each `NN-*.test.mjs` file is one journey; the filename names it. See the directory
-for all 28.
+for all 64.
 
 ## Prerequisites
 

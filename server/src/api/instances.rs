@@ -82,8 +82,10 @@ async fn load_owner_instance(
 }
 
 fn self_host_guide(inst: &HostedInstance) -> SelfHostGuide {
-    let image = std::env::var("FLY_IMAGE")
-        .unwrap_or_else(|_| "registry.fly.io/ohiyo-instances:latest".into());
+    let image = std::env::var("OHIYO_PUBLIC_IMAGE")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "ohiyo-server:local".into());
     let export_url = format!("/api/v1/instances/{}/export", inst.id);
     let raw_data_export_url = inst
         .public_url
@@ -419,5 +421,12 @@ pub async fn delete_instance(
     let inst = load_owner_instance(&state, &auth.0, &id).await?;
     billing::release_instance(&state.db, state.billing.as_ref(), &inst.id).await?;
     provision::delete_instance(&state.db, state.provisioner.as_ref(), &auth.0, &id).await?;
+    if inst
+        .machine_id
+        .as_deref()
+        .is_some_and(|m| m.starts_with(crate::tenant_pool::POOLED_MACHINE_PREFIX))
+    {
+        state.tenant_pool.evict_and_delete(&id).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

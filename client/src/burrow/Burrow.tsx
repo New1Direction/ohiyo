@@ -15,6 +15,7 @@ import Backdrop from "./Backdrop";
 import { submitPromptOnEnter } from "./promptKeys";
 import { taskActionError } from "./taskLanguage";
 import type { ModelRouting } from "../api";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import KikkaMascot, { KikkaMotion } from "./KikkaMascot";
 import "../index.css";
 import "./burrow.css";
@@ -39,7 +40,17 @@ export default function Burrow() {
   useEffect(() => { document.title = "Burrow · Kikka"; }, []);
   function signIn(next: string) { sessionStorage.setItem(sessionKey, next); setToken(next); }
   function signOut() { sessionStorage.removeItem(sessionKey); setToken(null); }
-  return <div className="burrow">{token ? <Workspace key={token} token={token} onSignOut={signOut} /> : <SignIn onAuth={signIn} />}</div>;
+  return (
+    <div className="burrow">
+      {token ? (
+        <ErrorBoundary label="Burrow">
+          <Workspace key={token} token={token} onSignOut={signOut} />
+        </ErrorBoundary>
+      ) : (
+        <SignIn onAuth={signIn} />
+      )}
+    </div>
+  );
 }
 
 function SignIn({ onAuth }: { onAuth: (token: string) => void }) {
@@ -102,21 +113,48 @@ function Workspace({ token, onSignOut }: { token: string; onSignOut: () => void 
   }, [selected]);
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = 2000;
+    function schedule(ms: number) {
+      clearTimeout(timer);
+      if (alive) timer = setTimeout(() => { void refresh(); }, ms);
+    }
     async function refresh() {
+      if (!alive) return;
+      if (document.hidden) {
+        schedule(delay);
+        return;
+      }
       try {
         const next = await api.burrow(token);
-        if (alive) { setData(old => ({ ...next, tasks: mergeTasks(old?.tasks ?? [], next.tasks) })); setRefreshError(""); }
+        if (alive) {
+          setData(old => ({ ...next, tasks: mergeTasks(old?.tasks ?? [], next.tasks) }));
+          setRefreshError("");
+          const hasWorking = next.tasks.some(t => t.state === "working");
+          delay = hasWorking ? 2000 : 30000;
+        }
       } catch (e) {
         if (alive) {
           if (apiStatus(e) === 401) { onSignOut(); return; }
           setRefreshError("Couldn't refresh your tasks. Displayed statuses may be out of date. Retrying…");
+          delay = Math.min(delay * 2, 30000);
         }
       }
-      if (alive) timer = setTimeout(refresh, 2000);
+      schedule(delay);
     }
+    function onVisibilityChange() {
+      if (!document.hidden && alive) {
+        clearTimeout(timer);
+        void refresh();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void refresh();
-    return () => { alive = false; clearTimeout(timer); };
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
     // The session is fixed for this mounted workspace; polling must not restart on render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -195,6 +233,11 @@ function Workspace({ token, onSignOut }: { token: string; onSignOut: () => void 
       {travelGoal !== null ? <Travel token={token} goal={travelGoal} onDirtyChange={setDirty} onCancel={() => { if (window.confirm("Discard this trip draft?")) setTravelGoal(null); }} onCreated={next => { update(next); setSelected(next.id); setTravelGoal(null); setRequest(""); }} /> : task?.format === "creation" ? <Creation key={task.id} task={task} token={token} canRun={data?.can_run ?? false} service={data?.service ?? null} onUpdate={update} onDirtyChange={setDirty} /> : task?.template ? <Everyday key={task.id} task={task} token={token} onUpdate={update} onDirtyChange={setDirty} /> : task?.kind === "tracker" ? <Tracker key={task.id} task={task} token={token} onUpdate={next => { update(next); if (next.id !== task.id) setSelected(next.id); }} onDirtyChange={setDirty} /> : task?.project && !task.coding && !task.comparison && !task.travel ? <ProjectWorkspace key={task.id} task={task} token={token} canRun={data?.can_research ?? false} onUpdate={update} onDirtyChange={setDirty} /> : task && (task.coding || task.comparison || task.travel || data?.agent_task_ids?.includes(task.id) || (data?.can_research && !task.result)) ? <ResearchTask key={task.id} task={task} token={token} canRun={data?.can_research ?? false} onUpdate={update} onDirtyChange={setDirty} /> : task ? <TaskView key={task.id} task={task} token={token} canRun={data?.can_run ?? false} service={data?.service ?? null} onUpdate={update} onDirtyChange={setDirty} /> : <div className="burrow-welcome">
         <div className="burrow-hello"><div className="burrow-mascot"><KikkaMascot state={busy ? "working" : error ? "error" : request.trim() ? "listening" : "idle"} alt="Kikka, ready to help" /></div>
           <h1>What would you like to make?</h1><p>A presentation, a lesson, or something you’re figuring out. Just ask.</p></div>
+        {data && !data.can_run && !data.can_research && (
+          <p role="status" className="burrow-small burrow-disclosure">
+            Personal AI tasks aren’t connected on this server yet — built-in examples work now, and your requests stay saved.
+          </p>
+        )}
         <form onSubmit={create} className="burrow-composer"><label className="sr-only" htmlFor="burrow-request">New task for Kikka</label><textarea id="burrow-request" ref={input} value={request} onChange={e => setRequest(e.target.value)} onKeyDown={submitPromptOnEnter} aria-describedby="burrow-send-hint" placeholder="Kikka, can you help me with…" maxLength={8000} required rows={2} />
           <div><label className="burrow-reply-type"><span className="sr-only">Reply type</span><select value={replyType} onChange={e => setReplyType(e.target.value)}><option value="chat">Chat</option><option value="page">Interactive page</option></select></label><span id="burrow-send-hint">Enter to send · Shift+Enter for a new line</span><button type="submit" className="burrow-primary" disabled={busy || !data || !request.trim()}>{busy ? "Saving…" : "Send"}<span aria-hidden>↑</span></button></div>
         </form>

@@ -147,7 +147,7 @@ export default defineConfig(async ({ mode }) => {
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
-          if (id.includes("livekit-client")) return "vendor-livekit";
+          if (id.includes("livekit-client") && !id.includes("?url")) return "vendor-livekit";
           if (id.includes("@privacyresearch") || id.includes("libsignal")) return "vendor-crypto";
           if (id.includes("react-window") || id.includes("react-virtualized-auto-sizer")) return "vendor-virtual-list";
           if (id.includes("@tauri-apps")) return "vendor-tauri";

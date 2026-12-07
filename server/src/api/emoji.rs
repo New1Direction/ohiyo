@@ -167,15 +167,17 @@ pub async fn delete_emoji(
     State(state): State<AppState>,
 ) -> Result<StatusCode, (StatusCode, String)> {
     // Only server member who created it (or in a real app, admin) can delete
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT created_by FROM server_emojis WHERE id = ? AND server_id = ?")
-            .bind(&emoji_id)
-            .bind(&server_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::api::error::internal)?;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT created_by, file_id FROM server_emojis WHERE id = ? AND server_id = ?",
+    )
+    .bind(&emoji_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::api::error::internal)?;
 
-    let (creator,) = row.ok_or_else(|| (StatusCode::NOT_FOUND, "Emoji not found".into()))?;
+    let (creator, file_id) =
+        row.ok_or_else(|| (StatusCode::NOT_FOUND, "Emoji not found".into()))?;
     // The creator may always delete their own emoji; a moderator with MANAGE_ROLES or
     // MANAGE_SERVER may also remove anyone's (e.g. a kicked member's leftover emoji).
     if creator != auth.0 {
@@ -195,6 +197,9 @@ pub async fn delete_emoji(
         .execute(&state.db)
         .await
         .map_err(crate::api::error::internal)?;
+
+    crate::api::files::release_files_in_batches(&state.db, state.blob_store.as_ref(), &[file_id])
+        .await;
 
     Ok(StatusCode::NO_CONTENT)
 }

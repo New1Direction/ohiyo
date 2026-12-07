@@ -146,7 +146,16 @@ test('real Chromium freezes hostile HTML, bounds text, writes 2x PNG, and isolat
     <iframe src="http://127.0.0.1/"></iframe><img src="https://evil.example/x">
     <form method="post" action="https://evil.example/"></form><p>${'a'.repeat(31000)}</p></body>` },
   { body: '<title>Fresh</title><body>Second isolated document<script>document.write(localStorage.secret)</script></body>' }]);
-  const first = await readPublicPage({ url, approvedUrls: [url], evidenceDirectory: directory });
+  let first;
+  try {
+    first = await readPublicPage({ url, approvedUrls: [url], evidenceDirectory: directory });
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Set KIKKA_CHROMIUM')) {
+      t.skip('Chromium not installed; set KIKKA_CHROMIUM');
+      return;
+    }
+    throw err;
+  }
   assert.equal(first.title, 'Frozen');
   assert.equal(first.text.length, 30000);
   assert.match(first.text, /^UNTRUSTED WEBPAGE DATA/);

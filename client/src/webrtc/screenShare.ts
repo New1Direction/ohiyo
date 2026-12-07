@@ -51,11 +51,11 @@ export const SCREEN_SHARE_PRESETS: readonly ScreenSharePreset[] = [
       frameRate: { ideal: 30, max: 30 },
     },
     contentHint: "text",
-    maxBitrate: 24 * MBPS,
+    maxBitrate: 10 * MBPS,
   },
 ] as const;
 
-export const DEFAULT_PRESET_ID: ScreenSharePresetId = "sharp";
+export const DEFAULT_PRESET_ID: ScreenSharePresetId = "balanced";
 
 export function getPreset(id: ScreenSharePresetId): ScreenSharePreset {
   return SCREEN_SHARE_PRESETS.find((x) => x.id === id) ?? SCREEN_SHARE_PRESETS[1];

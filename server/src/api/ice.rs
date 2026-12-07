@@ -237,27 +237,10 @@ pub async fn ice_servers(
         credential: None,
     }];
 
-    // `.trim()` guards a stray newline/space desyncing from coturn's static-auth-secret.
-    let secret = std::env::var("TURN_SECRET")
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
-    let turn_urls = split_urls(&std::env::var("TURN_URLS").unwrap_or_default());
-
     let ttl = turn_ttl();
     let expiry = chrono::Utc::now().timestamp() + ttl;
     let mut ttl_expires_at = None;
-    if !secret.is_empty() && !turn_urls.is_empty() {
-        let username = format!("{expiry}:{user_id}"); // expiry FIRST, colon-separated
-        let credential = turn_credential(&secret, &username);
-        ice_servers.push(IceServer {
-            urls: turn_urls,
-            username: Some(username),
-            credential: Some(credential),
-        });
-        ttl_expires_at = Some(expiry);
-    } else {
-        tracing::debug!("TURN_SECRET/TURN_URLS unset — no self-hosted TURN in the ICE config");
-    }
+    let mut has_turn = false;
 
     if let Some(cloudflare) = &state.cloudflare_turn {
         if !state.rate.check(
@@ -269,15 +252,38 @@ pub async fn ice_servers(
         } else {
             match cloudflare.ice_servers(ttl).await {
                 Ok(servers) => {
+                    has_turn = !servers.is_empty();
                     ice_servers.extend(servers);
                     ttl_expires_at = Some(expiry);
                 }
                 Err(e) => {
                     tracing::warn!(
-                        "Cloudflare TURN credentials unavailable, answering without the relay: {e}"
+                        "Cloudflare TURN credentials unavailable, falling back if configured: {e}"
                     )
                 }
             }
+        }
+    }
+
+    // Fall back to self-hosted coturn only if Cloudflare TURN is absent or unavailable
+    // (avoids allocating redundant relay ports on every call).
+    // `.trim()` guards a stray newline/space desyncing from coturn's static-auth-secret.
+    if !has_turn {
+        let secret = std::env::var("TURN_SECRET")
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default();
+        let turn_urls = split_urls(&std::env::var("TURN_URLS").unwrap_or_default());
+        if !secret.is_empty() && !turn_urls.is_empty() {
+            let username = format!("{expiry}:{user_id}"); // expiry FIRST, colon-separated
+            let credential = turn_credential(&secret, &username);
+            ice_servers.push(IceServer {
+                urls: turn_urls,
+                username: Some(username),
+                credential: Some(credential),
+            });
+            ttl_expires_at = Some(expiry);
+        } else if state.cloudflare_turn.is_none() {
+            tracing::debug!("TURN_SECRET/TURN_URLS unset — no self-hosted TURN in the ICE config");
         }
     }
 

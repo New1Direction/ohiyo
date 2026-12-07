@@ -290,6 +290,11 @@ fn spawn_index(
                 .ok()
                 .flatten()
                 .flatten();
+        // DM/group DM payloads are Signal/Sender-Key E2EE ciphertext; indexing ciphertext
+        // in Meilisearch adds network/index cost without searchable plaintext.
+        if server_id.is_none() {
+            return;
+        }
         crate::search::index_message(crate::search::MessageDoc {
             id,
             channel_id,
@@ -1268,7 +1273,7 @@ async fn delete_message_and_files(
     let file_ids = crate::api::files::attachment_file_ids(attachments);
     let orphaned_blobs = crate::api::files::delete_unreferenced_files(&mut tx, &file_ids).await?;
     tx.commit().await?;
-    crate::api::files::remove_blobs(orphaned_blobs).await;
+    crate::api::files::remove_blobs(state.blob_store.as_ref(), orphaned_blobs).await;
     Ok(())
 }
 

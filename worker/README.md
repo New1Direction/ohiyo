@@ -484,7 +484,7 @@ price, endpoint, tool support or data policy denies dispatch. Saved acknowledged
 responses replay without a new provider call or metadata dependency.
 
 OpenRouter workers must receive the **original** `campaignPath`. The pilot's
-existing ledger is `/home/user/.local/state/burrow-kikka-free-2026-10-20/campaign.sqlite`.
+existing ledger is `/var/lib/ohiyo-worker/campaign.sqlite`.
 Missing/empty ledgers fail closed; switching providers does not create a fresh
 allowance. The selected route is pinned in this same ledger. At this checkpoint, counts were
 **1 model attempt / 0 browser operations**, including the rejected OpenCode

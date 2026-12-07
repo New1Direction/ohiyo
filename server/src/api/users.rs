@@ -970,7 +970,8 @@ async fn wipe_authored_messages(state: &AppState, user_id: &str) -> Result<(), s
         .iter()
         .flat_map(|raw| crate::api::files::attachment_file_ids(Some(raw)))
         .collect();
-    crate::api::files::release_files_in_batches(&state.db, &file_ids).await;
+    crate::api::files::release_files_in_batches(&state.db, state.blob_store.as_ref(), &file_ids)
+        .await;
     Ok(())
 }
 
@@ -984,7 +985,24 @@ const OUTAGE_THRESHOLD_SECS: i64 = 120;
 const RECONNECT_GRACE_SECS: i64 = 600;
 
 /// Note that the server is up. `credit_downtime` reads it at the next start.
-async fn record_heartbeat(state: &AppState, now: i64) {
+/// Skips redundant SQLite writes when no dead-man's switch is armed and < 300 s elapsed.
+async fn record_heartbeat(state: &AppState, now: i64, force: bool) {
+    use std::sync::atomic::Ordering;
+    if !force {
+        let prev = state.last_heartbeat_write.load(Ordering::Relaxed);
+        if prev > 0 && now - prev < 300 {
+            let any_armed: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE deadman_seconds IS NOT NULL)",
+            )
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(false);
+            if !any_armed {
+                return;
+            }
+        }
+    }
+    state.last_heartbeat_write.store(now, Ordering::Relaxed);
     if let Err(e) = sqlx::query(
         "INSERT INTO server_heartbeat (id, at) VALUES (1, ?)
          ON CONFLICT(id) DO UPDATE SET at = excluded.at",
@@ -1032,13 +1050,13 @@ pub async fn credit_downtime(state: &AppState) -> i64 {
             Err(e) => tracing::error!("couldn't credit the outage to dead-man's switches: {e}"),
         }
     }
-    record_heartbeat(state, now).await;
+    record_heartbeat(state, now, true).await;
     credit
 }
 
 pub async fn sweep_deadman(state: &AppState) {
     let now = now_unix();
-    record_heartbeat(state, now).await;
+    record_heartbeat(state, now, false).await;
     let tripped: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT id, deadman_scope FROM users
          WHERE deadman_seconds IS NOT NULL

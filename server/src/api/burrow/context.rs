@@ -251,6 +251,8 @@ pub async fn accept(
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
     sqlx::query("INSERT INTO burrow_creation_history(task_id,result) SELECT id,result FROM burrow_tasks WHERE id=? AND user_id=? AND version=? AND proposed_result!='' AND state='draft_ready'")
         .bind(&id).bind(&user).bind(body.version).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("DELETE FROM burrow_creation_history WHERE task_id=? AND id NOT IN (SELECT id FROM burrow_creation_history WHERE task_id=? ORDER BY id DESC LIMIT 30)")
+        .bind(&id).bind(&id).execute(&mut *tx).await.map_err(internal)?;
     let changed=sqlx::query("UPDATE burrow_tasks SET result=proposed_result,proposed_result='',manual_edited=0,version=version+1,updated_at=? WHERE id=? AND user_id=? AND version=? AND proposed_result!='' AND state='draft_ready'")
         .bind(now_unix()).bind(&id).bind(&user).bind(body.version).execute(&mut *tx).await.map_err(internal)?.rows_affected();
     if changed == 0 {

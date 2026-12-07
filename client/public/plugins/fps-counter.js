@@ -1,52 +1,36 @@
-export default {
-  id: "fps-counter",
-  name: "FPS Counter",
-  description: "Shows a real-time FPS overlay to prove Ohiyo runs at 60fps",
-  version: "1.0.0",
-  css: `
-    #kk-fps {
-      position: fixed;
-      bottom: 12px;
-      right: 12px;
-      background: rgba(0, 0, 0, 0.72);
-      color: #00ff88;
-      font: bold 12px/1 monospace;
-      padding: 5px 9px;
-      border-radius: 6px;
-      z-index: 9999;
-      pointer-events: none;
-      letter-spacing: 0.04em;
-      border: 1px solid rgba(0,255,136,0.3);
-    }
-    #kk-fps.good { color: #00ff88; border-color: rgba(0,255,136,0.3); }
-    #kk-fps.warn { color: #ffcc00; border-color: rgba(255,204,0,0.3); }
-    #kk-fps.bad  { color: #ff4444; border-color: rgba(255,68,68,0.3); }
-  `,
-  onLoad() {
-    const el = document.createElement("div");
-    el.id = "kk-fps";
-    el.textContent = "FPS: --";
-    document.body.appendChild(el);
+/**
+ * Worker Heartbeat Plugin for Ohiyo
+ *
+ * Install via Settings -> Plugins using this file's URL (/plugins/fps-counter.js).
+ * Measures plugin worker responsiveness using sandboxed timer ticks without DOM access.
+ */
+(function () {
+  var timer = null;
+  function nowMs() {
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
 
-    let frames = 0;
-    let last = performance.now();
+  self.kikkacord.definePlugin({
+    id: "fps-counter",
+    name: "Worker Pulse",
+    description: "Measures plugin sandbox event-loop responsiveness using timer ticks.",
+    version: "1.0.0",
+    author: "Community",
 
-    const tick = () => {
-      frames++;
-      const now = performance.now();
-      if (now - last >= 500) {
-        const fps = Math.round((frames * 1000) / (now - last));
-        el.textContent = `FPS: ${fps}`;
-        el.className = fps >= 55 ? "good" : fps >= 30 ? "warn" : "bad";
-        frames = 0;
-        last = now;
+    onLoad: function () {
+      if (typeof setTimeout !== "function") return;
+      var start = nowMs();
+      timer = setTimeout(function () {
+        var elapsed = Math.max(0, Math.round(nowMs() - start - 100));
+        self.kikkacord.toast("Plugin worker healthy (tick jitter: " + elapsed + "ms)", "info");
+      }, 100);
+    },
+
+    onUnload: function () {
+      if (timer !== null && typeof clearTimeout === "function") {
+        clearTimeout(timer);
+        timer = null;
       }
-      this._raf = requestAnimationFrame(tick);
-    };
-    this._raf = requestAnimationFrame(tick);
-  },
-  onUnload() {
-    cancelAnimationFrame(this._raf);
-    document.getElementById("kk-fps")?.remove();
-  },
-};
+    },
+  });
+})();

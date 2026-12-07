@@ -168,12 +168,15 @@ impl Kikka {
     }
 
     pub(super) async fn pi_call(&self, body: Value) -> Result<Vec<u8>, String> {
+        static PI_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
         let pi = self.pi.as_ref().ok_or("Research isn't connected.")?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|_| "Worker connection failed.")?;
+        let client = PI_CLIENT.get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(30))
+                .build()
+                .expect("pi http client")
+        });
         let mut response = client
             .post(&pi.endpoint)
             .bearer_auth(&pi.token)
@@ -1080,7 +1083,22 @@ async fn reconcile(s: &AppState, k: &Kikka, run: &Run) -> Result<(), String> {
         // Do not finalize using the status captured before a steering/continue command.
         return Ok(());
     }
-    let stream = k.cli(&["watch", runtime, "--json"]).await?;
+    let stream = if k.pi.is_some() {
+        let mut req = json!({"operation": "watch", "run": runtime});
+        if run.last_seq > 0 {
+            req["since_seq"] = json!(run.last_seq);
+        }
+        let value: Value = serde_json::from_slice(&k.pi_call(req).await?)
+            .map_err(|_| "Kikka couldn't read the worker response.".to_owned())?;
+        value
+            .as_array()
+            .ok_or("Missing activity history.".to_owned())?
+            .iter()
+            .map(|v| format!("{v}\n"))
+            .collect::<String>()
+    } else {
+        k.cli(&["watch", runtime, "--json"]).await?
+    };
     let owner: String = sqlx::query_scalar("SELECT user_id FROM burrow_tasks WHERE id=?")
         .bind(&run.task_id)
         .fetch_one(&s.db)

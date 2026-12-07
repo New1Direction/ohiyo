@@ -1,5 +1,5 @@
 # Web app image: builds the Vite bundle, then serves it with Caddy (see Caddyfile).
-# The hosted app at app.ohiyo.gg runs this on Railway; `railway.json` selects it.
+# The hosted app at app.ohiyo.gg runs this on Fly.io (`client/fly.toml`).
 # Build from the repository root: docker build -f client/Dockerfile .
 #
 # The backend address is baked in at build time. An optional VITE_SERVER_URL build

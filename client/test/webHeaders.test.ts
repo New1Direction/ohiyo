@@ -1,5 +1,5 @@
 // The web app sends the same response headers wherever it is hosted: `public/_headers` is
-// what Cloudflare Pages reads, `Caddyfile` is what the container image (Railway) serves
+// what Cloudflare Pages reads, `Caddyfile` is what the container image (Fly.io) serves
 // with. A header changed in one and not the other would silently drop a protection on
 // one host, so the two files must agree.
 //   node --experimental-strip-types --test test/webHeaders.test.ts
@@ -11,9 +11,17 @@ import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 
-function pagesHeaders(): Map<string, string> {
+function pagesHeaders(stanza = "/*"): Map<string, string> {
   const out = new Map<string, string>();
+  let current: string | null = null;
   for (const line of readFileSync(join(root, "public/_headers"), "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (!/^\s/.test(line)) {
+      current = trimmed;
+      continue;
+    }
+    if (current !== stanza) continue;
     const m = line.match(/^\s+([A-Za-z-]+):\s*(.+?)\s*$/);
     if (m) out.set(m[1], m[2]);
   }
@@ -33,12 +41,20 @@ function caddyHeaders(): Map<string, string> {
 }
 
 test("the container image sends every header Cloudflare Pages does, with the same value", () => {
-  const pages = pagesHeaders();
+  const pages = pagesHeaders("/*");
   const caddy = caddyHeaders();
+  const caddyText = readFileSync(join(root, "Caddyfile"), "utf8");
   assert.ok(pages.size >= 6, "public/_headers lists the security headers");
   for (const [name, value] of pages) {
-    assert.equal(caddy.get(name), value, `${name} differs between public/_headers and Caddyfile`);
+    if (name === "Cache-Control") {
+      assert.match(caddyText, new RegExp(`Cache-Control\\s+"${value}"`));
+    } else {
+      assert.equal(caddy.get(name), value, `${name} differs between public/_headers and Caddyfile`);
+    }
   }
+  const assetCache = pagesHeaders("/assets/*").get("Cache-Control");
+  assert.equal(assetCache, "public, max-age=31536000, immutable");
+  assert.match(caddyText, /header @assets Cache-Control "public, max-age=31536000, immutable"/);
 });
 
 test("neither host restricts the microphone, camera or screen capture (calls need them)", () => {

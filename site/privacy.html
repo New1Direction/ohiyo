@@ -19,6 +19,7 @@
     <nav class="nav__links" aria-label="Main">
       <a href="/#how">How it works</a>
       <a href="/#inside">What's inside</a>
+      <a href="/#download">Get started</a>
       <a href="/#privacy">Privacy</a>
       <a href="/#mission">Mission</a>
       <a href="/#own">Run your own</a>
@@ -36,8 +37,8 @@
 
   <h2>What we collect</h2>
   <ul>
-    <li><b>Account data:</b> username, display name, password hash, two-factor sign-in settings if you turn it on (the authenticator secret, stored encrypted, and hashes of your recovery codes), avatar/profile details, linked-device records, sessions, roles, server membership, invites, preferences, and similar app state.</li>
-    <li><b>Content:</b> messages (as ciphertext for end-to-end encrypted DMs and group chats; as readable text for server channels and for conversations where encryption is off), encrypted group/key-backup blobs, file metadata, uploaded files/attachments, emoji, server icons, and other content needed to deliver the service.</li>
+    <li><b>Account data:</b> username, display name, password hash, single-use password-recovery code hashes if you create them, two-factor sign-in settings if you turn it on (the authenticator secret, stored encrypted, and hashes of your recovery codes), avatar/profile details, linked-device records, sessions, roles, server membership, invites, preferences, and similar app state.</li>
+    <li><b>Content:</b> messages (as ciphertext for end-to-end encrypted DMs and group chats; as readable text for server channels and for conversations where encryption is off), Burrow assistant prompts and saved task outputs if you use Burrow (not end-to-end encrypted), encrypted group/key-backup blobs, file metadata, uploaded files/attachments, emoji, server icons, and other content needed to deliver the service.</li>
     <li><b>Operational data:</b> IP-derived rate-limit keys, request metadata, logs, crash/error details, abuse-prevention signals, and infrastructure metrics needed to run and secure the service.</li>
     <li><b>Push notification data:</b> if you enable push, the relay stores device endpoints/tokens, recipient ids, platform type, and delivery timestamps. Push payloads are content-free: they should say only that activity exists, not message text, filenames, channel names, invite codes, or E2E keys.</li>
     <li><b>Discord import data:</b> if you use Discord import, uploaded/staged import archives and mapped metadata are processed to perform the import. Bot tokens and import internals are treated as private operational data.</li>

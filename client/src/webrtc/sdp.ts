@@ -1,7 +1,9 @@
-// Opus SDP tuning — music-grade stereo audio (beats Discord free-tier voice).
+// Opus SDP tuning — speech-first with DTX by default to cut relayed TURN egress,
+// with opt-in music-grade stereo when needed.
 // Line-anchored regex (m flag) so it only ever touches THIS payload type's fmtp.
 
-export const OPUS_TARGET_BITRATE = 256_000; // music-grade stereo
+export const OPUS_TARGET_BITRATE = 64_000; // speech-optimized default (DTX enabled)
+export const OPUS_MUSIC_BITRATE = 256_000; // opt-in music-grade stereo
 
 /** Parse a `key=value;key=value` fmtp param string into an ordered map. */
 function parseFmtpParams(raw: string): Map<string, string> {
@@ -16,8 +18,8 @@ function parseFmtpParams(raw: string): Map<string, string> {
   return params;
 }
 
-/** Rewrite the Opus fmtp line for music-grade stereo + FEC. */
-export function tuneOpusSdp(sdp: string, bitrate = OPUS_TARGET_BITRATE): string {
+/** Rewrite the Opus fmtp line for speech (64 kbps DTX) or opt-in music stereo. */
+export function tuneOpusSdp(sdp: string, bitrate = OPUS_TARGET_BITRATE, musicMode = false): string {
   const ptMatch = sdp.match(/^a=rtpmap:(\d+) opus\/48000\/2/im);
   if (!ptMatch) return sdp;
   const pt = ptMatch[1];
@@ -25,11 +27,11 @@ export function tuneOpusSdp(sdp: string, bitrate = OPUS_TARGET_BITRATE): string 
   // Our desired params, in order. Merged on top of whatever the browser already emitted
   // (minptime, useinbandfec, etc.) so we never drop the browser's defaults.
   const desired: [string, string][] = [
-    ["stereo", "1"], // willing to RECEIVE stereo
-    ["sprop-stereo", "1"], // WILL SEND stereo (makes music wide)
+    ["stereo", musicMode ? "1" : "0"],
+    ["sprop-stereo", musicMode ? "1" : "0"],
     ["useinbandfec", "1"],
-    ["usedtx", "0"], // DTX off for music
-    ["maxaveragebitrate", String(bitrate)],
+    ["usedtx", musicMode ? "0" : "1"],
+    ["maxaveragebitrate", String(musicMode ? Math.max(bitrate, OPUS_MUSIC_BITRATE) : bitrate)],
     ["maxplaybackrate", "48000"],
     ["cbr", "0"],
   ];

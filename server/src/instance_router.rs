@@ -31,24 +31,33 @@ pub async fn instance_router(State(state): State<AppState>, req: Request, next: 
         return next.run(req).await;
     }
 
-    // Fetch the row with query_as (the same pattern the working /instances endpoints
-    // use). query_scalar on the nullable machine_id column proved unreliable against the
-    // live SQLite — query_as round-trips the full row correctly. Filter status in Rust.
-    let machine_id: Option<String> = sqlx::query_as::<_, crate::types::HostedInstance>(
-        "SELECT * FROM hosted_instances WHERE subdomain = ? LIMIT 1",
-    )
-    .bind(&sub)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-    .filter(|i| i.status == "healthy")
-    .and_then(|i| i.machine_id);
+    let inst: Option<crate::types::HostedInstance> =
+        sqlx::query_as::<_, crate::types::HostedInstance>(
+            "SELECT * FROM hosted_instances WHERE subdomain = ? LIMIT 1",
+        )
+        .bind(&sub)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
 
-    match machine_id {
-        Some(id) => fly_replay(&id),
-        None => (StatusCode::NOT_FOUND, "no Ohiyo server lives here yet").into_response(),
+    let Some(inst) = inst else {
+        return (StatusCode::NOT_FOUND, "no Ohiyo server lives here yet").into_response();
+    };
+
+    if let Some(machine_id) = inst.machine_id.as_deref() {
+        if machine_id.starts_with(crate::tenant_pool::POOLED_MACHINE_PREFIX) {
+            if inst.status == "healthy" {
+                return state.tenant_pool.dispatch(&inst.id, req).await;
+            }
+            return (StatusCode::NOT_FOUND, "no Ohiyo server lives here yet").into_response();
+        }
+        if matches!(inst.status.as_str(), "healthy" | "sleeping" | "waking") {
+            return fly_replay(machine_id);
+        }
     }
+
+    (StatusCode::NOT_FOUND, "no Ohiyo server lives here yet").into_response()
 }
 
 /// The single-label community subdomain of `ohiyo.gg`, or `None` for the apex, reserved

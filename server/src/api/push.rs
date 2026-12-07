@@ -4,17 +4,21 @@
 //! "you have activity". It intentionally never stores message text, filenames,
 //! channel names, invite codes, or encryption keys.
 
+use std::sync::{Mutex, OnceLock};
+
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
     Json,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use futures_util::stream::{self, StreamExt};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use openssl::{bn::BigNumContext, ec::PointConversionForm, nid::Nid, pkey::PKey};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::{
     auth::AuthUser,
@@ -205,8 +209,16 @@ fn relay_secret_ok(headers: &HeaderMap) -> bool {
     };
     value
         .strip_prefix("Bearer ")
-        .map(|got| got == secret)
+        .map(|got| constant_time_eq(got.as_bytes(), secret.as_bytes()))
         .unwrap_or(false)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
 }
 
 fn is_user_online(state: &AppState, user_id: &str) -> bool {
@@ -425,12 +437,14 @@ async fn queue_for_users(
             continue;
         }
         for (device_id,) in devices {
-            // A nudge is a wake-up: a device with one already waiting needs no other.
+            // A nudge is a wake-up: a device with one already waiting needs no other
+            // (except incoming calls, which bypass queued message nudges).
             let queued = sqlx::query(
                 "INSERT INTO push_deliveries (id, user_id, device_id, kind, status, attempts, created_at)
                  SELECT ?,?,?,?,?,?,?
                  WHERE NOT EXISTS (
-                   SELECT 1 FROM push_deliveries WHERE device_id = ? AND status = 'queued')",
+                   SELECT 1 FROM push_deliveries WHERE device_id = ? AND status = 'queued'
+                     AND (? != 'call' OR kind = 'call'))",
             )
             .bind(new_id())
             .bind(user_id)
@@ -440,11 +454,15 @@ async fn queue_for_users(
             .bind(0_i64)
             .bind(now_unix())
             .bind(&device_id)
+            .bind(kind)
             .execute(&state.db)
             .await?
             .rows_affected();
             result.queued += queued as i64;
         }
+    }
+    if result.queued > 0 {
+        state.push_notify.notify_one();
     }
     Ok(result)
 }
@@ -510,11 +528,19 @@ pub async fn enqueue_message_pushes(
            FROM channels c JOIN server_members sm ON sm.server_id = c.server_id
            JOIN users u ON u.id = sm.user_id
           WHERE c.id = ? AND c.server_id IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM push_devices d
+               WHERE d.user_id = u.id AND d.enabled = 1 AND d.token_version = u.token_version
+            )
          UNION
          SELECT dp.user_id, u.username
            FROM dm_participants dp JOIN channels c ON c.id = dp.channel_id
            JOIN users u ON u.id = dp.user_id
-          WHERE c.id = ? AND c.server_id IS NULL",
+          WHERE c.id = ? AND c.server_id IS NULL
+            AND EXISTS (
+              SELECT 1 FROM push_devices d
+               WHERE d.user_id = u.id AND d.enabled = 1 AND d.token_version = u.token_version
+            )",
     )
     .bind(channel_id)
     .bind(channel_id)
@@ -524,6 +550,13 @@ pub async fn enqueue_message_pushes(
     let Ok(rows) = rows else {
         return;
     };
+    let candidate_rows: Vec<(String, String)> = rows
+        .into_iter()
+        .filter(|(id, _)| id != author_id && !is_user_online(state, id))
+        .collect();
+    if candidate_rows.is_empty() {
+        return;
+    }
     // A thread follows the notification settings of the channel it hangs off, and wakes only
     // the people who follow it (and anyone it mentions).
     let parent = crate::api::roles::thread_parent(state, channel_id).await;
@@ -580,10 +613,7 @@ pub async fn enqueue_message_pushes(
         .collect();
     let now = now_unix();
     let mut recipients = Vec::new();
-    for (id, username) in rows {
-        if id == author_id {
-            continue;
-        }
+    for (id, username) in candidate_rows {
         let setting_for = |target_type: &str| {
             settings
                 .iter()
@@ -634,11 +664,8 @@ pub async fn enqueue_message_pushes(
 /// What a push for a ringing call says. Content-free like every push: no caller, no chat.
 const CALL_BODY: &str = "Incoming call on Ohiyo.";
 
-/// Wake the offline devices of people a DM call is ringing for. Online devices already ring
-/// over the gateway.
 /// Wake the phones of people an event reminder or cancellation is for, if they're offline.
-/// It's the same content-free nudge as a new message: push_deliveries only takes the kinds
-/// "message" and "test".
+/// Uses the content-free "message" nudge (`push_deliveries` permits 'message', 'test', 'call').
 pub async fn queue_event_pushes(state: &AppState, recipient_ids: &[String]) {
     if recipient_ids.is_empty() {
         return;
@@ -678,9 +705,10 @@ pub async fn dispatch_queued(state: &AppState, limit: i64) -> Result<DispatchRes
 
     let mut result = DispatchResult::default();
     let http = dispatch_client();
+    let mut to_send: Vec<(DeliveryJob, String)> = Vec::new();
     for job in rows {
         result.attempted += 1;
-        let Some(platform) = job.platform.as_deref() else {
+        let Some(platform) = job.platform.clone() else {
             mark_failed(state, &job, now, "device missing or disabled", false, false).await?;
             result.skipped_missing_device += 1;
             result.failed += 1;
@@ -693,13 +721,28 @@ pub async fn dispatch_queued(state: &AppState, limit: i64) -> Result<DispatchRes
             continue;
         }
         // Skipped, not deleted: the device row stays as it is.
-        if !endpoint_allowed(platform, job.endpoint.as_deref().unwrap_or_default()) {
+        if !endpoint_allowed(&platform, job.endpoint.as_deref().unwrap_or_default()) {
             mark_failed(state, &job, now, "push endpoint not allowed", false, false).await?;
             result.skipped_invalid_endpoint += 1;
             result.failed += 1;
             continue;
         }
-        let send_result = send_job(&http, &job, platform).await;
+        to_send.push((job, platform));
+    }
+
+    let outcomes: Vec<(DeliveryJob, ProviderSendResult)> = stream::iter(to_send)
+        .map(|(job, platform)| {
+            let http = http.clone();
+            async move {
+                let send_result = send_job(&http, &job, &platform).await;
+                (job, send_result)
+            }
+        })
+        .buffer_unordered(16)
+        .collect()
+        .await;
+
+    for (job, send_result) in outcomes {
         match send_result {
             ProviderSendResult::Sent => {
                 mark_delivered(state, &job.id, now).await?;
@@ -746,14 +789,19 @@ pub async fn dispatch_queued(state: &AppState, limit: i64) -> Result<DispatchRes
 /// How long one provider request may take before dispatch gives up on it.
 const DISPATCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The HTTP client for provider requests: bounded in time, and it never follows a
-/// redirect, so a provider response can't send the relay somewhere else.
+/// The HTTP client for provider requests: reused across batches, bounded in time, and never
+/// follows a redirect, so a provider response can't send the relay somewhere else.
 fn dispatch_client() -> Client {
-    Client::builder()
-        .timeout(DISPATCH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("push dispatch http client")
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(DISPATCH_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("push dispatch http client")
+        })
+        .clone()
 }
 
 async fn send_job(http: &Client, job: &DeliveryJob, platform: &str) -> ProviderSendResult {
@@ -875,9 +923,10 @@ fn web_push_request(
         Ok(ece::encrypt(&p256dh, &auth, payload.as_bytes())?)
     })()
     .map_err(|_| ProviderSendResult::Failed(permanent("web push delivery failed")))?;
+    let ttl = if job.kind == "call" { "60" } else { "86400" };
     Ok(http
         .post(endpoint)
-        .header("TTL", "2419200")
+        .header("TTL", ttl)
         .header("Content-Encoding", "aes128gcm")
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::AUTHORIZATION, authorization)
@@ -957,13 +1006,38 @@ async fn send_apns(http: &Client, job: &DeliveryJob) -> ProviderSendResult {
     })
 }
 
-/// The ES256 provider token APNs expects, signed with the `.p8` key: `kid` is the key
-/// id, `iss` the team id. None if the key can't sign.
+/// The ES256 provider token APNs expects, signed with the `.p8` key and cached up to 45 min
+/// so batches don't re-sign EC keys on every notification (`kid` is the key id, `iss` the team id).
+type CachedPushToken = Option<(Vec<u8>, i64, String)>;
+
 fn apns_jwt(key_id: String, team_id: String, p8: &str, iat: i64) -> Option<String> {
+    const APNS_JWT_TTL_SECS: i64 = 45 * 60;
+    static CACHE: OnceLock<Mutex<CachedPushToken>> = OnceLock::new();
+    let cache_key = Sha256::new()
+        .chain_update(key_id.as_bytes())
+        .chain_update(b":")
+        .chain_update(team_id.as_bytes())
+        .chain_update(b":")
+        .chain_update(p8.as_bytes())
+        .finalize()
+        .to_vec();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((k, cached_iat, token)) = guard.as_ref() {
+            if k == &cache_key && (iat - cached_iat).abs() < APNS_JWT_TTL_SECS {
+                return Some(token.clone());
+            }
+        }
+    }
     let mut header = Header::new(Algorithm::ES256);
     header.kid = Some(key_id);
     let encoding_key = EncodingKey::from_ec_pem(p8.as_bytes()).ok()?;
-    jsonwebtoken::encode(&header, &ApnsClaims { iss: team_id, iat }, &encoding_key).ok()
+    let token =
+        jsonwebtoken::encode(&header, &ApnsClaims { iss: team_id, iat }, &encoding_key).ok()?;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((cache_key, iat, token.clone()));
+    }
+    Some(token)
 }
 
 fn apns_payload(kind: &str) -> serde_json::Value {
@@ -1093,11 +1167,29 @@ fn fcm_assertion(account: &FcmServiceAccount, token_uri: &str, now: i64) -> Resu
 }
 
 async fn fcm_access_token(http: &Client, account: &FcmServiceAccount) -> Result<String, String> {
+    const FCM_TOKEN_TTL_SECS: i64 = 50 * 60;
+    static CACHE: OnceLock<tokio::sync::Mutex<CachedPushToken>> = OnceLock::new();
     let token_uri = account
         .token_uri
         .as_deref()
         .unwrap_or("https://oauth2.googleapis.com/token");
-    let assertion = fcm_assertion(account, token_uri, now_unix())?;
+    let cache_key = Sha256::new()
+        .chain_update(account.project_id.as_bytes())
+        .chain_update(b":")
+        .chain_update(account.client_email.as_bytes())
+        .chain_update(b":")
+        .chain_update(token_uri.as_bytes())
+        .finalize()
+        .to_vec();
+    let cache = CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = cache.lock().await;
+    let now = now_unix();
+    if let Some((k, cached_at, token)) = guard.as_ref() {
+        if k == &cache_key && now - cached_at < FCM_TOKEN_TTL_SECS {
+            return Ok(token.clone());
+        }
+    }
+    let assertion = fcm_assertion(account, token_uri, now)?;
     let res = http
         .post(token_uri)
         .form(&[
@@ -1114,10 +1206,13 @@ async fn fcm_access_token(http: &Client, account: &FcmServiceAccount) -> Result<
         .json()
         .await
         .map_err(|_| "FCM token response invalid".to_owned())?;
-    body.get("access_token")
+    let token = body
+        .get("access_token")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
-        .ok_or_else(|| "FCM access token missing".to_owned())
+        .ok_or_else(|| "FCM access token missing".to_owned())?;
+    *guard = Some((cache_key, now, token.clone()));
+    Ok(token)
 }
 
 fn fcm_payload(token: &str, kind: &str) -> serde_json::Value {
@@ -1431,7 +1526,7 @@ mod tests {
             let after = now_unix();
             assert_eq!(request.method(), reqwest::Method::POST);
             assert_eq!(request.url().as_str(), job.endpoint.as_deref().unwrap());
-            assert_eq!(request.headers()["TTL"], "2419200");
+            assert_eq!(request.headers()["TTL"], "86400");
             assert_eq!(request.headers()["Content-Encoding"], "aes128gcm");
             assert_eq!(
                 request.headers()[header::CONTENT_TYPE],

@@ -17,6 +17,14 @@ import "./research.css";
 type Tab = "result" | "sources" | "activity";
 type Place = { run: string; seq: number; tab: Tab; pane: "conversation" | "result"; conversation: number; result: number };
 
+function hostnameOf(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return endpoint;
+  }
+}
+
 // Tab-local navigation metadata only: never store prompts, results or raw tokens.
 function useReadingPlace(token: string, task: string) {
   const key = useRef<string | null>(null);
@@ -192,8 +200,7 @@ export default function ResearchTask({ task, token, canRun, onUpdate, onDirtyCha
       catch { if (alive) { setRoutingLoaded(true); setRouting(null); } }
     }
     void refresh();
-    const timer = setInterval(() => void refresh(), 5000);
-    return () => { alive = false; clearInterval(timer); };
+    return () => { alive = false; };
   }, [token]);
   const [image, setImage] = useState<{ src: string; url?: string; capturedAt?: string } | null>(null);
   const pending = useRef<{ id: string; action: "steer" | "stop" | "continue"; message: string } | null>(null);
@@ -201,12 +208,55 @@ export default function ResearchTask({ task, token, canRun, onUpdate, onDirtyCha
   const update = useRef(onUpdate); update.current = onUpdate;
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let delay = 2000;
+    let settled = false;
+    function schedule(ms: number) {
+      clearTimeout(timer);
+      if (alive && !settled) timer = setTimeout(() => { void refresh(); }, ms);
+    }
     const refresh = async () => {
-      try { const next = await api.burrowAgent(token, task.id); if (alive) { setView(next); setLoaded(true); update.current(next.task); } }
-      catch (e) { if (alive) { if (apiStatus(e) === 404) setLoaded(true); else setError("Couldn’t refresh this task. Its displayed activity may be out of date."); } }
+      if (!alive || settled) return;
+      if (document.hidden) {
+        schedule(delay);
+        return;
+      }
+      try {
+        const next = await api.burrowAgent(token, task.id);
+        if (alive) {
+          setView(next);
+          setLoaded(true);
+          update.current(next.task);
+          delay = 2000;
+          const isTerminal = next.agent.phase === "finished" || next.task.state === "draft_ready" || (next.task.state === "failed" && !!next.task.error?.startsWith("Stopped"));
+          settled = isTerminal && next.agent.phase !== "review";
+        }
+      } catch (e) {
+        if (alive) {
+          if (apiStatus(e) === 404) {
+            setLoaded(true);
+            settled = true;
+            return;
+          }
+          setError("Couldn’t refresh this task. Its displayed activity may be out of date.");
+          delay = Math.min(delay * 2, 15000);
+        }
+      }
+      schedule(delay);
     };
-    void refresh(); const timer = setInterval(() => void refresh(), 2000);
-    return () => { alive = false; clearInterval(timer); };
+    const onVis = () => {
+      if (!document.hidden && alive && !settled) {
+        clearTimeout(timer);
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    void refresh();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [token, task.id]);
   useEffect(() => () => { if (image) URL.revokeObjectURL(image.src); }, [image]);
   const stopped = task.state === "failed" && !!task.error?.startsWith("Stopped");
@@ -313,13 +363,13 @@ export default function ResearchTask({ task, token, canRun, onUpdate, onDirtyCha
     <p className="project-notice" role="status">{notice}</p>
     {!view && <section className="project-start" aria-label="Chat permission">
       <h3>Ready to help. May I use AI for this?</h3>
-      <p>Your request and relevant saved choices, including your project plan, will be shared with {routing?.preview[role] ? new URL(routing.preview[role].endpoint).hostname : routing ? "OpenAI" : "your AI service"}. Your Ohiyo chats are not included.</p>
+      <p>Your request and relevant saved choices, including your project plan, will be shared with {routing?.preview[role] ? hostnameOf(routing.preview[role].endpoint) : routing ? "OpenAI" : "your AI service"}. Your Ohiyo chats are not included.</p>
       <label className="project-consent"><input type="checkbox" checked={projectKnowledge} disabled={busy} onChange={e => setProjectKnowledge(e.target.checked)} /><span>Let Kikka suggest plan changes and helpers.<small>You review every suggestion. Kikka cannot approve or enable it.</small></span></label>
       {subscriptionOnly ? <p className="project-caption">Uses your subscription, up to 20 requests including revisions. No paid fallback.</p> : zeroPrice ? <p className="project-caption">Free service only. No paid fallback.</p> : <label className="project-cost">Spending limit (US cents)<input type="number" min={1} max={50} value={cents} onChange={e => setCents(Number(e.target.value))} /><small>Up to 50 cents. Revisions share this limit; costs are estimates.</small></label>}
       <div className="project-actions"><button className="burrow-primary" disabled={startDisabled} onClick={() => void start()}>{busy ? "Starting…" : "Allow & start chat"}</button></div>
       {(!canRun || (routingLoaded && !routing)) && <p role="status" className="project-caption">{!canRun ? "Kikka isn’t connected right now. You can still write and review your plan without AI." : "We couldn’t confirm the AI connection. No work has started."}</p>}
       {routingLoaded && !routing && <button className="burrow-secondary" onClick={() => { void api.modelRouting(token).then(setRouting).catch(() => setError("Couldn’t check the connection. No work has started.")); }}>Check connection</button>}
-      <details><summary>What you’re allowing</summary><p>Writing and reading allowed public sources only. No publishing, purchases or account changes. Follow-ups use this same service and limit. If a response is lost, Kikka pauses instead of automatically repeating a paid request.</p>{!!routing?.catalog.length && <ul>{modelRoles.map(r => { const route = routing.preview[r]; return route && <li key={r}>{r === "general" ? "General assistance" : r === "research" ? "Writing" : r === "review" ? "Review" : "Summaries"}: {route.providerModelId} via {new URL(route.endpoint).hostname}. {route.connectionId.startsWith("subscription-") ? "Uses your subscription." : route.fundedBy === "you" ? "Paid by you, within your limit." : "Provided by Ohiyo, within your limit."}</li>; })}</ul>}{subscriptionOnly && <p>Your provider’s allowance and billing settings apply. Your remaining allowance isn’t available here.</p>}</details>
+      <details><summary>What you’re allowing</summary><p>Writing and reading allowed public sources only. No publishing, purchases or account changes. Follow-ups use this same service and limit. If a response is lost, Kikka pauses instead of automatically repeating a paid request.</p>{!!routing?.catalog.length && <ul>{modelRoles.map(r => { const route = routing.preview[r]; return route && <li key={r}>{r === "general" ? "General assistance" : r === "research" ? "Writing" : r === "review" ? "Review" : "Summaries"}: {route.providerModelId} via {hostnameOf(route.endpoint)}. {route.connectionId.startsWith("subscription-") ? "Uses your subscription." : route.fundedBy === "you" ? "Paid by you, within your limit." : "Provided by Ohiyo, within your limit."}</li>; })}</ul>}{subscriptionOnly && <p>Your provider’s allowance and billing settings apply. Your remaining allowance isn’t available here.</p>}</details>
     </section>}
     {view && (active || stopped || view.agent.phase === "review") && <p className="project-caption" role="status">{activity}</p>}
     {task.result && <section className="burrow-result" aria-label="Saved material"><header><span className="project-caption">Saved for you</span>{task.state === "draft_ready" && !editor && <button className="burrow-link" onClick={() => setEditor({ text: task.result, version: task.version })}>Edit</button>}</header>{editor ? <><label htmlFor="presentation-draft" className="sr-only">Edit material</label><textarea ref={presentationInput} id="presentation-draft" rows={14} maxLength={100000} value={editor.text} onChange={e => setEditor({ ...editor, text: e.target.value })} /><div className="project-actions"><button className="burrow-primary" disabled={busy || !editor.text.trim()} onClick={() => void saveEdits()}>Save edits</button><button className="burrow-secondary" disabled={busy} onClick={() => setEditor(null)}>Cancel</button></div></> : <ProjectMaterial key={task.result} text={task.result} />}<footer>Check facts and sources in Review &amp; download before sharing or exporting to PowerPoint.</footer></section>}
@@ -370,7 +420,7 @@ export default function ResearchTask({ task, token, canRun, onUpdate, onDirtyCha
         <p>Allow &amp; start permits reading and editing repository files and running test commands on this computer. No publishing, pushing or deploying. File contents and command output are shared with the approved model service.</p>
       </>}
       {task.travel && <p><strong>Fixture demo — no real booking.</strong> Allow &amp; start runs the normal approved model work, then the server-controlled fixture travel workflow under your saved mandate and traveler profiles. The work budget below is separate from the trip maximum. No real purchase or additional spend permission is granted here.</p>}
-      <p>{routing?.preview[role] ? `Your request, source information and relevant saved choices are shared with ${new URL(routing.preview[role].endpoint).hostname}.` : routing?.catalog.length ? "Your request, source information and relevant saved choices are shared with the service chosen for this task." : routing ? "Your request, source information and relevant saved choices are shared with OpenAI." : "We can’t confirm which service will receive your request, so Kikka can’t start yet."} Saved choices include your personal preferences, this project’s requirements and your notes—not your Ohiyo chats. {coding ? "Review saved choices in From our previous work." : task.travel ? "This trip uses simulated inventory and research only. Traveler profiles stay on this server; the model cannot change your mandate or authorize spending." : "You can review them in From our previous work. Kikka can read the allowed public pages and save screenshots. No signing in, purchases or account changes."}</p>
+      <p>{routing?.preview[role] ? `Your request, source information and relevant saved choices are shared with ${hostnameOf(routing.preview[role].endpoint)}.` : routing?.catalog.length ? "Your request, source information and relevant saved choices are shared with the service chosen for this task." : routing ? "Your request, source information and relevant saved choices are shared with OpenAI." : "We can’t confirm which service will receive your request, so Kikka can’t start yet."} Saved choices include your personal preferences, this project’s requirements and your notes—not your Ohiyo chats. {coding ? "Review saved choices in From our previous work." : task.travel ? "This trip uses simulated inventory and research only. Traveler profiles stay on this server; the model cannot change your mandate or authorize spending." : "You can review them in From our previous work. Kikka can read the allowed public pages and save screenshots. No signing in, purchases or account changes."}</p>
       {!!routing?.catalog.length && <details><summary>Advanced model details</summary><label>Model role<select value={role} onChange={e => setRole(e.target.value as ModelRole)}>{modelRoles.map(r => <option key={r} value={r}>{r}</option>)}</select></label>{routing.preview[role] ? <RouteDisclosure route={routing.preview[role]} /> : <p className="burrow-small">No resolved route for this role. Funding unavailable.</p>}{role !== "summary" && routing.preview.summary && <details><summary>Summary model · same spending cap</summary><RouteDisclosure route={routing.preview.summary} /></details>}</details>}
       {subscriptionOnly ? <p className="burrow-small">Uses your subscription allowance. This task allows up to 20 model requests, including follow-ups and summaries. Provider limits and account billing settings still apply; Burrow cannot report your remaining plan allowance. No paid API fallback.</p> : <><label>Maximum cost for this work (US cents)<input type="number" min={zeroPrice ? 0 : 1} max={zeroPrice ? 0 : 50} readOnly={zeroPrice} value={cents} onChange={e => setCents(Number(e.target.value))} /></label>{zeroPrice && <p className="burrow-small">Free service only. Kikka won’t switch to a paid service.</p>}</>}<p className="burrow-small">Follow-ups and summaries share this same limit. If a request is interrupted and its outcome is unclear, Kikka pauses rather than repeating it. Prices shown are estimates, not final bills. {coding ? "A saved result is not proof that file edits or tests succeeded. Review the reported changes and checks." : "A regional page does not prove you can sign up or buy there."} This task keeps the service you approved.</p><button className="burrow-primary" disabled={!loaded || !routingLoaded || !routing || busy || !canRun || (coding && (!codingEligible || !computers?.some(c => c.id === computer))) || (!!routing.catalog.length && modelRoles.some(r => !routing.preview[r])) || !Number.isInteger(cents) || cents < (zeroPrice ? 0 : 1) || cents > (zeroPrice ? 0 : 50)} onClick={() => void start()}>{busy ? "Starting…" : "Allow & start"}</button>{routingLoaded && !routing && <button className="burrow-secondary" onClick={() => { void api.modelRouting(token).then(setRouting).catch(() => setError("Couldn’t check the connection. Kikka hasn’t started this task.")); }}>Check connection again</button>}</section>}
     </div>

@@ -121,9 +121,9 @@ pub async fn delete_account(
 
     let (plan, attachment_ids, orphaned_blobs) =
         remove_everything(&state, &me).await.map_err(internal)?;
-    remove_blobs(orphaned_blobs).await;
+    remove_blobs(state.blob_store.as_ref(), orphaned_blobs).await;
     // Files attached to their messages that someone else uploaded: free them if unused.
-    release_files_in_batches(&state.db, &attachment_ids).await;
+    release_files_in_batches(&state.db, state.blob_store.as_ref(), &attachment_ids).await;
 
     // Their sessions end: every socket closes (the user row is gone, so tokens fail too).
     state

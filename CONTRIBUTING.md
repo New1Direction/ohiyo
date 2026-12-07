@@ -18,10 +18,11 @@ Kikka the chinchilla approves of small, well-tested PRs. So do the maintainers.
 ## Repo layout
 
 ```
-server/   Rust axum + sqlx server (migrations/, src/, Dockerfile, railway.json, fly.toml)
+server/   Rust axum + sqlx server (migrations/, src/, Dockerfile, fly.toml)
 client/   React 19 + TypeScript + Vite app and the Tauri desktop shell (src/, src-tauri/)
+worker/   Optional Node.js Pi Durable worker for Burrow research/coding tasks
 e2e/      Node-driven end-to-end suites (NN-*.test.mjs + harness)
-infra/    Optional infrastructure (coturn TURN server for WebRTC behind strict NATs)
+infra/    Self-host Compose baseline + optional coturn TURN, LiveKit SFU, Litestream, Meilisearch
 brand/    Mascot + brand assets
 ```
 
@@ -33,7 +34,7 @@ type-stripping), and [Bun](https://bun.sh) 1.4+. Bun installs the client's
 packages from `client/bun.lock` and runs its scripts; Node still runs the tools
 those scripts call (`tsc`, ESLint, Vite, `node --test`).
 
-Follow the **Quickstart (local dev)** section of the [README](README.md):
+Follow the **Quickstart (local dev)** section of the [README](README.md) — `make dev` (or `bash scripts/dev.sh`) starts both services together, or run them separately:
 
 1. Start the server (`cd server`, copy `.env.example` to `.env`, set a
    `JWT_SECRET`, then `cargo run` — migrations apply on startup). It listens on
@@ -64,11 +65,11 @@ Vite client). Start both, then:
 
 ```bash
 cd client
-KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e          # all 25 suites
+KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e          # all 64 suites
 KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e receipts # filter by substring
 ```
 
-The 25 suites cover signup, invites, moderation, roles, polls, mentions, events,
+The 64 suites cover signup, invites, moderation, roles, polls, mentions, events,
 drafts, image uploads, receipts, the plugin sandbox, and the encrypted-DM /
 group / multi-device / disappearing-message / backup-restore flows. A few of the crypto suites
 are timing-sensitive, so e2e is run on demand and on a weekly schedule rather

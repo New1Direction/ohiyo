@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Channel, ServerWithChannels } from "../api";
+import type { Channel, PublicUser, ServerWithChannels } from "../api";
 
 export type CommandAction = {
   id: string;
@@ -21,12 +21,13 @@ type Result = {
 type Props = {
   servers: ServerWithChannels[];
   dms: Channel[];
+  dmPeers?: Record<string, PublicUser>;
   actions?: CommandAction[];
   onSelectChannel: (channel: Channel) => void;
   onClose: () => void;
 };
 
-export function CommandPalette({ servers, dms, actions = [], onSelectChannel, onClose }: Props) {
+export function CommandPalette({ servers, dms, dmPeers, actions = [], onSelectChannel, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,14 +39,21 @@ export function CommandPalette({ servers, dms, actions = [], onSelectChannel, on
 
   // Build flat list of all channels + DMs.
   const allChannels: Result[] = [
-    ...dms.map((ch) => ({
-      id: ch.id,
-      label: ch.name === "dm" ? "Direct Message" : ch.name,
-      sub: "DM",
-      icon: "👤",
-      kind: "channel" as const,
-      channel: ch,
-    })),
+    ...dms.map((ch) => {
+      const peer = ch.channel_type === "dm" ? dmPeers?.[ch.id] : undefined;
+      return {
+        id: ch.id,
+        label: ch.channel_type === "dm"
+          ? peer?.display_name || (ch.name === "dm" ? "Direct Message" : ch.name)
+          : ch.name || "Group Chat",
+        sub: ch.channel_type === "dm"
+          ? (peer?.username ? `@${peer.username}` : "DM")
+          : "Group Chat",
+        icon: ch.channel_type === "group_dm" ? "👥" : "👤",
+        kind: "channel" as const,
+        channel: ch,
+      };
+    }),
     ...servers.flatMap((s) =>
       s.channels.map((ch) => ({
         id: ch.id,

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { ComputerProvider } from '../src/computer-provider.mjs';
 import { COMPUTER_CONTRACT_VERSION, ComputerNotDispatched } from '../src/computer-contract.mjs';
@@ -13,10 +14,12 @@ import { CodingEngine } from '../src/coding-engine.mjs';
 const identity = { account: 'alice', workspace_id: 'work', task_id: 'task', root_goal_id: 'root', request_id: 'open' };
 const grant = { account: 'alice', workspace_id: 'work', features: ['files.read', 'files.write', 'files.ensure_directory'] };
 async function setup(t, { grants = [grant] } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'burrow-imorb-'));
-  const config = { binary: '/usr/local/bin/bun', home: join(directory, 'home'), repo: directory,
-    command: ['/usr/local/bin/bun', resolve('test/fixtures/imorb-resource-cli.mjs')],
-    dockerCommand: ['/usr/local/bin/bun', resolve('test/fixtures/imorb-resource-cli.mjs'), 'docker'] };
+  const directory = await mkdtemp(join(realpathSync(tmpdir()), 'burrow-imorb-'));
+  let bunBin = '/usr/local/bin/bun';
+  try { bunBin = execFileSync('which', ['bun'], { encoding: 'utf8' }).trim() || bunBin; } catch { /* fallback */ }
+  const config = { binary: bunBin, home: join(directory, 'home'), repo: directory,
+    command: [bunBin, resolve('test/fixtures/imorb-resource-cli.mjs')],
+    dockerCommand: [bunBin, resolve('test/fixtures/imorb-resource-cli.mjs'), 'docker'] };
   let provider;
   const reopen = async () => { await provider?.close(); provider = new ComputerProvider({ directory, grants, backend: new ImOrbComputerBackend(config), idleMs: 1000 }); return provider; };
   t.after(async () => { await provider?.close(); await rm(directory, { recursive: true, force: true }); });

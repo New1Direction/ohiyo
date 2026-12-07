@@ -120,11 +120,17 @@ export async function fetchApprovedHtml({ url, approvedUrls, signal }) {
 
 async function executablePath() {
   if (process.env.KIKKA_CHROMIUM) return process.env.KIKKA_CHROMIUM;
+  try {
+    const pw = chromium.executablePath();
+    if (pw) { await access(pw); return pw; }
+  } catch { /* playwright chromium not installed */ }
   const root = path.join(homedir(), '.agent-browser/browsers');
-  for (const name of (await readdir(root)).filter(n => n.startsWith('chrome-')).sort().reverse()) {
-    const candidate = path.join(root, name, 'chrome');
-    try { await access(candidate); return candidate; } catch { /* next installed version */ }
-  }
+  try {
+    for (const name of (await readdir(root)).filter(n => n.startsWith('chrome-')).sort().reverse()) {
+      const candidate = path.join(root, name, 'chrome');
+      try { await access(candidate); return candidate; } catch { /* next installed version */ }
+    }
+  } catch { /* no agent-browser dir */ }
   throw new Error('Set KIKKA_CHROMIUM to an installed Chromium executable');
 }
 

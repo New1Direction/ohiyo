@@ -157,8 +157,31 @@ export class KikkaWorker {
   async recover() {
     await this.acquire();
     for (const name of await readdir(this.directory)) {
-      if (/^run-[a-f0-9]{64}$/.test(name)) await this.open(name);
+      if (!/^run-[a-f0-9]{64}$/.test(name)) continue;
+      if (this.isTerminalOnDisk(name)) continue;
+      await this.open(name);
     }
+  }
+  isTerminalOnDisk(id) {
+    let db;
+    try {
+      db = new DatabaseSync(join(this.directory, id, 'bridge.sqlite'));
+      const row = db.prepare("SELECT value FROM metadata WHERE key='status'").get();
+      if (!row) return false;
+      const status = JSON.parse(row.value);
+      return status === 'Completed' || status === 'Cancelled';
+    } catch {
+      return false;
+    } finally {
+      try { db?.close(); } catch {}
+    }
+  }
+  async releaseRun(id, expectedRun) {
+    const run = this.runs.get(id);
+    if (!run || (expectedRun && run !== expectedRun) || this.opening.has(id) || run.stopping) return;
+    this.runs.delete(id);
+    try { await run.harness?.close(context); } catch {}
+    try { run.db.close(); } catch {}
   }
   async open(id, admission) {
     await this.acquire();
@@ -503,9 +526,12 @@ export class KikkaWorker {
       activity: run.get('activity') ?? 'Working', reserved_micros: run.gate.reserved(), review: run.get('review') ?? null,
       usage: run.gate.usage() };
   }
-  async events(id) {
+  async events(id, sinceSeq = 0) {
     const run = await this.open(id);
-    return run.db.prepare('SELECT * FROM events ORDER BY seq').all().map(e => ({ seq: e.seq, type: e.type, data: JSON.parse(e.data) }));
+    const rows = Number.isInteger(sinceSeq) && sinceSeq > 0
+      ? run.db.prepare('SELECT * FROM events WHERE seq > ? ORDER BY seq').all(sinceSeq)
+      : run.db.prepare('SELECT * FROM events ORDER BY seq').all();
+    return rows.map(e => ({ seq: e.seq, type: e.type, data: JSON.parse(e.data) }));
   }
   async receipt(run, evidenceId) {
     if (!/^e-[a-f0-9]{64}$/.test(evidenceId)) throw new Error('Unknown evidence.');

@@ -28,6 +28,13 @@ pub async fn set_avatar(
         return Err((StatusCode::BAD_REQUEST, "Avatar must be an image".into()));
     }
 
+    let prev_avatar: Option<Option<String>> =
+        sqlx::query_scalar("SELECT avatar_url FROM users WHERE id = ?")
+            .bind(&auth.0)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::api::error::internal)?;
+
     // Absolute URL prefix for served files; guaranteed present by validate_config().
     let base = crate::public_base_url();
     let avatar_url = crate::signed_file_url(&base, &body.file_id);
@@ -37,6 +44,20 @@ pub async fn set_avatar(
         .execute(&state.db)
         .await
         .map_err(crate::api::error::internal)?;
+
+    if let Some(old_id) = prev_avatar
+        .flatten()
+        .as_deref()
+        .and_then(crate::api::files::file_id_in_url)
+        .filter(|old_id| old_id != &body.file_id)
+    {
+        crate::api::files::release_files_in_batches(
+            &state.db,
+            state.blob_store.as_ref(),
+            &[old_id],
+        )
+        .await;
+    }
 
     let user: User = sqlx::query_as("SELECT * FROM users WHERE id = ?")
         .bind(&auth.0)
@@ -76,6 +97,13 @@ pub async fn set_banner(
         return Err((StatusCode::BAD_REQUEST, "Banner must be an image".into()));
     }
 
+    let prev_banner: Option<Option<String>> =
+        sqlx::query_scalar("SELECT banner_url FROM users WHERE id = ?")
+            .bind(&auth.0)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::api::error::internal)?;
+
     let base = crate::public_base_url();
     let banner_url = crate::signed_file_url(&base, &body.file_id);
     sqlx::query("UPDATE users SET banner_url = ? WHERE id = ?")
@@ -84,6 +112,20 @@ pub async fn set_banner(
         .execute(&state.db)
         .await
         .map_err(crate::api::error::internal)?;
+
+    if let Some(old_id) = prev_banner
+        .flatten()
+        .as_deref()
+        .and_then(crate::api::files::file_id_in_url)
+        .filter(|old_id| old_id != &body.file_id)
+    {
+        crate::api::files::release_files_in_batches(
+            &state.db,
+            state.blob_store.as_ref(),
+            &[old_id],
+        )
+        .await;
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }

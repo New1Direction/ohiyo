@@ -1,5 +1,5 @@
 # Serves the built web app from the container image (see Dockerfile). The hosted app at
-# app.ohiyo.gg runs this on Railway. Keep the header block in step with public/_headers,
+# app.ohiyo.gg runs this on Fly.io (`client/fly.toml`). Keep the header block in step with public/_headers,
 # which Cloudflare Pages reads; test/webHeaders.test.ts fails if they drift apart.
 {
 	admin off

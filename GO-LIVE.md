@@ -1,9 +1,8 @@
 # Go live — `ohiyo.gg`
 
-> **2026-10-03:** the hosted backend moved from Fly.io to Railway
-> (`https://ohiyo-server-production.up.railway.app`) with a fresh database. The Fly steps
-> below describe the original launch; see `DEPLOY.md` ("Running on Railway") and
-> `LAUNCH-STATUS.md` for the current setup.
+> **Hosted service:** the hosted API and web app target Fly.io (`https://api.ohiyo.gg`
+> and `https://app.ohiyo.gg`), and the static landing page is served from `site/` on
+> GitHub Pages (`https://ohiyo.gg`). See `DEPLOY.md` and `LAUNCH-STATUS.md` for details.
 
 You own `ohiyo.gg` (Porkbun). This is the runbook to make it *do things*: serve the
 landing page, and (when you're ready) power live **Instant Servers**. Steps marked
@@ -37,11 +36,12 @@ are in `site/assets/fonts`. `client/test/siteLanding.test.ts` checks its links a
 
 ✅ `https://ohiyo.gg` is live. (To preview locally first: `cd site && python3 -m http.server`.)
 
-## 2b. Browser sign-up client (`app.ohiyo.gg`) → Cloudflare Pages **[you]**
+## 2b. Browser sign-up client (`app.ohiyo.gg`) → Container / Web Host **[you]**
 
-> **Superseded.** The web app is now built from `client/Dockerfile` and deployed to Railway
-> with `scripts/deploy-web.sh` (see `DEPLOY.md`). The steps below are the original
-> Cloudflare Pages setup.
+> **Current deploy path:** the web app is built from `client/Dockerfile`, pointed at
+> `https://api.ohiyo.gg` (via `client/.env.production`), and deployed with
+> `scripts/deploy-web.sh` (see `DEPLOY.md`). The Cloudflare Pages steps below are kept as
+> a static alternative.
 
 Lets anyone sign up in a browser — no download. It's the same React app the desktop build
 wraps (verified: the e2e suite drives it in a plain browser), pointed at the live backend.
@@ -157,15 +157,12 @@ How it behaves:
 - `PATCH /api/v1/instances/{id}/tier` (operators only) still sets a tier by hand, for
   comps; Stripe events don't touch servers they didn't sell.
 
-## 4. Optional — move the API onto the brand domain **[you]**
+## 4. Point the API domain at your Fly host (`api.ohiyo.gg`) **[you]**
 
-> **Superseded.** The hosted API is on Railway and `api.ohiyo.gg` has not been repointed to
-> it. The Fly commands below only apply if you host on Fly.
-
-Today the desktop app talks to your own self-hosted backend (e.g. `your-app.fly.dev`),
-set in [`client/.env.production`](client/.env.production). If you'd like `api.ohiyo.gg` instead:
-add a Cloudflare `CNAME api → <fly-app>.fly.dev`, `fly certs add api.ohiyo.gg`, set
-`VITE_SERVER_URL=https://api.ohiyo.gg`, and rebuild the desktop app.
+If deploying your own Fly backend instead of using `https://api.ohiyo.gg` directly:
+add a Cloudflare `CNAME api → <fly-app>.fly.dev`, run `fly certs add api.ohiyo.gg`, set
+`VITE_SERVER_URL=https://api.ohiyo.gg` in `client/.env.production`, and rebuild the web
+and desktop clients.
 
 ---
 
@@ -173,12 +170,11 @@ add a Cloudflare `CNAME api → <fly-app>.fly.dev`, `fly certs add api.ohiyo.gg`
 
 | Piece | State |
 |---|---|
-| Landing page (`site/`) | ✅ live at `https://ohiyo.gg` via GitHub Pages; `www` redirects/resolves to the same Pages host |
-| Browser sign-up client (`client/`) | ✅ live at `https://app.ohiyo.gg`, served from the `ohiyo-web` service on Railway (`scripts/deploy-web.sh`), pointed at the Railway backend |
-| Backend API | ✅ live at `https://ohiyo-server-production.up.railway.app` (Railway, fresh database since 2026-10-03). `api.ohiyo.gg` still points at the old Fly app |
-| Domain `ohiyo.gg` | ✅ owned. `app` points at Railway; the wildcard `*.ohiyo.gg` (and so `api`) still points at the old Fly app until it is shut down |
-| Instant Servers control plane | ⏸ off on the hosted server: without `FLY_API_TOKEN` it refuses to create them (HTTP 503). The code remains in the repo |
-| Instant Servers paid plan (Stripe) | ⏸ built, not configured: needs live Instant Servers plus the Stripe settings in §3b. Until then the app says "Paid plan unavailable" |
-| Old Fly apps | ⚠️ not shut down when the hosting moved (see `LAUNCH-STATUS.md`); they are the owner's to remove |
-| Backups | ⚠️ not verified for Railway. The Fly volume snapshots (30-day retention) were on the old Fly volume only; Litestream continuous backup remains optional/not configured |
-| Desktop public release | ⚠️ 0.3.0 is public for Mac (beta, not Apple verified) and Linux (untested by hand); Windows not yet |
+| Landing page (`site/`) | ✅ static site at `https://ohiyo.gg` via GitHub Pages (`www` redirects/resolves to the same host) |
+| Browser sign-up client (`client/`) | ✅ configured for `https://app.ohiyo.gg`, built from `client/Dockerfile` against `https://api.ohiyo.gg` |
+| Backend API | ✅ configured for Fly.io (`server/fly.toml`) at `https://api.ohiyo.gg` |
+| Domain `ohiyo.gg` | ✅ owned; wildcard `*.ohiyo.gg`, `api.ohiyo.gg`, and `app.ohiyo.gg` DNS records managed in Cloudflare |
+| Instant Servers control plane | ⏸ off unless `FLY_API_TOKEN` is configured (without it, creation returns HTTP 503) |
+| Instant Servers paid plan (Stripe) | ⏸ built, optional: needs live Instant Servers plus the Stripe settings in §3b; otherwise shows "Paid plan unavailable" |
+| Backups | ⚠️ configure Litestream (`infra/litestream/README.md`) + whole-volume backup drills (`scripts/backup-restore-drill.sh`) before production traffic |
+| Desktop public release | ⚠️ experimental ad-hoc beta builds for local/testing use; release workflow requires Apple Developer ID + updater signing keys |

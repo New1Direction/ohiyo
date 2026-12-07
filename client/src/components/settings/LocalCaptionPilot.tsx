@@ -40,7 +40,9 @@ export function LocalCaptionPilot(props: Props) {
       <details className="kc-voice-note">
         <summary>Sources &amp; licenses</summary>
         <p>Original model source: download.moonshine.ai. Runtime source: npm. Hashes were derived locally over HTTPS, not independently signed by upstream.</p>
-        <a href="/local-captions/0.1.5-tiny-en-260730/NOTICES.txt" target="_blank" rel="noreferrer">Runtime and model license notices (on this host)</a>
+        {!unsupported && (
+          <a href="/local-captions/0.1.5-tiny-en-260730/NOTICES.txt" target="_blank" rel="noreferrer">Runtime and model license notices (on this host)</a>
+        )}
       </details>
       {reason && <p className="kc-voice-note" id="kc-caption-disabled">{reason}</p>}
       <div className="kc-voice-meter-row" style={{ flexWrap: "wrap" }}>

@@ -6,9 +6,11 @@
 
 import { after, before, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import vm from "node:vm";
 
-import { SandboxHost } from "../src/plugins/sandbox.ts";
+import { SandboxHost, sanitizePluginCss } from "../src/plugins/sandbox.ts";
 
 const REMOVED = [
   "fetch",
@@ -111,5 +113,29 @@ test("a sandboxed plugin can reach no network or messaging API", async () => {
       "undefined",
       `navigator.${name} is still reachable through the prototype`,
     );
+  }
+});
+
+test("bundled example plugins register valid manifests and survive recreate", async () => {
+  const pluginsDir = path.resolve(import.meta.dirname, "../public/plugins");
+  for (const file of ["fps-counter.js", "rainbow-names.js", "word-count.js"]) {
+    const source = fs.readFileSync(path.join(pluginsDir, file), "utf8");
+    const host = new SandboxHost(source, { onToast() {}, onError(msg) { throw new Error(`${file}: ${msg}`); } });
+    await VmWorker.last!.ran;
+    const manifest = await host.ready();
+    assert.ok(manifest.id.length > 0, `${file} missing manifest.id`);
+    if (file === "rainbow-names.js") {
+      assert.ok(sanitizePluginCss(manifest.css).includes("@keyframes kk-rainbow"));
+    }
+    host.terminate();
+
+    // Re-enabling after terminate creates a fresh worker from retained source.
+    const reloaded = new SandboxHost(source, { onToast() {}, onError(msg) { throw new Error(`${file} reload: ${msg}`); } });
+    await VmWorker.last!.ran;
+    const reloadedManifest = await reloaded.ready();
+    assert.equal(reloadedManifest.id, manifest.id);
+    reloaded.start();
+    reloaded.dispatch("message", { id: "m1", channel_id: "c1", content: "hello world", created_at: 1, author: { id: "u1", username: "a", display_name: "A" } });
+    reloaded.terminate();
   }
 });

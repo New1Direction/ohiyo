@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Room, RemoteParticipant, RoomOptions, ExternalE2EEKeyProvider } from "livekit-client";
-// Pre-built E2EE worker shipped with livekit-client (exposed via its package exports);
-// Vite emits it as a separate asset and gives us its URL. Loaded only when a Worker is
-// actually constructed (on join).
-import e2eeWorkerUrl from "livekit-client/e2ee-worker?url";
+import type { Room, RemoteParticipant, RemoteTrack, RoomOptions, ExternalE2EEKeyProvider } from "livekit-client";
 import type { PublicUser } from "../api";
 import { api } from "../api";
 import type { VoicePeer } from "../gateway";
@@ -19,7 +15,7 @@ import { usePeerQuality } from "../webrtc/usePeerQuality";
 import type { ScreenSharePresetId } from "../webrtc/screenShare";
 import { enableLiveKitMicrophone, liveKitScreenShareOptions } from "../webrtc/livekit";
 import { toggleDeafenState } from "../lib/voiceControls";
-import type { CallState, VoiceParticipant, WebRTCCallbacks, UseWebRTCReturn } from "./useWebRTC";
+import type { AttachableVideoTrack, CallState, VoiceParticipant, WebRTCCallbacks, UseWebRTCReturn } from "./useWebRTC";
 
 // Media E2EE (FrameCryptor) is on by default whenever the SFU is on; set
 // VITE_LIVEKIT_E2EE=false to disable (e.g. if a deployment's webview lacks the
@@ -42,6 +38,7 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
   const [channelId, setChannelId] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Map<string, MediaStream>>(new Map());
+  const [remoteVideoTracks, setRemoteVideoTracks] = useState<Map<string, AttachableVideoTrack>>(new Map());
   const [participants, setParticipants] = useState<Map<string, VoiceParticipant>>(new Map());
   const [self, setSelf] = useState({ muted: false, video: false, screen: false, listenOnly: false, deafened: false });
 
@@ -142,17 +139,27 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
     if (!room) return;
     const parts = new Map<string, VoiceParticipant>();
     const streams = new Map<string, MediaStream>();
+    const videoTracks = new Map<string, AttachableVideoTrack>();
     for (const p of room.remoteParticipants.values()) {
       parts.set(p.identity, toVP(p));
       const ms = new MediaStream();
+      let preferredVideo: RemoteTrack | null = null;
       for (const pub of p.trackPublications.values()) {
-        const t = pub.track?.mediaStreamTrack;
+        const track = pub.track;
+        const t = track?.mediaStreamTrack;
         if (t) ms.addTrack(t);
+        if (track && track.kind === "video") {
+          // Prefer screen share over camera when both exist; attaching the RemoteTrack
+          // keeps LiveKit's adaptiveStream IntersectionObserver + size tracking working.
+          if (!preferredVideo || String(pub.source).includes("screen")) preferredVideo = track;
+        }
       }
       if (ms.getTracks().length) streams.set(p.identity, ms);
+      if (preferredVideo) videoTracks.set(p.identity, preferredVideo);
     }
     setParticipants(parts);
     setRemoteStreams(streams);
+    setRemoteVideoTracks(videoTracks);
   }, []);
 
   const refreshLocal = useCallback(() => {
@@ -164,13 +171,13 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
       if (t) ms.addTrack(t);
     }
     setLocalStream(ms.getTracks().length ? ms : null);
-    setSelf({
+    setSelf((prev) => ({
       muted: !room.localParticipant.isMicrophoneEnabled,
       video: room.localParticipant.isCameraEnabled,
       screen: room.localParticipant.isScreenShareEnabled,
-      listenOnly: false,
+      listenOnly: prev.listenOnly,
       deafened: deafenedRef.current,
-    });
+    }));
   }, []);
 
   // Hold the published mic back while the push to talk / sensitivity gate is closed. A mic
@@ -197,6 +204,7 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
     channelRef.current = null;
     setLocalStream(null);
     setRemoteStreams(new Map());
+    setRemoteVideoTracks(new Map());
     setParticipants(new Map());
     voiceDeafRef.current.clear();
     deafenedRef.current = false;
@@ -218,8 +226,11 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
       cbRef.current.sendJoin(cid, joinMuted, opts?.video ?? false, false);
       try {
         const { token: lkToken, url } = await api.getLiveKitToken(tokenRef.current, cid);
-        // Lazy-load the SDK so it stays out of the main bundle (fetched on first join).
-        const { Room, RoomEvent, ExternalE2EEKeyProvider } = await import("livekit-client");
+        // Lazy-load the SDK + worker URL so LiveKit stays out of the initial bundle.
+        const [{ Room, RoomEvent, ExternalE2EEKeyProvider }, { default: e2eeWorkerUrl }] = await Promise.all([
+          import("livekit-client"),
+          import("livekit-client/e2ee-worker?url"),
+        ]);
 
         // Mint our own room key for this call (the only key we announce).
         const myKey = ensureMyVoiceKey(cid);
@@ -465,6 +476,7 @@ export function useWebRTCLiveKit(cb: WebRTCCallbacks, token: string): UseWebRTCR
     channelId,
     localStream,
     remoteStreams,
+    remoteVideoTracks,
     participants: [...participants.values()],
     self,
     quality,

@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { KikkaWorker } from './runtime.mjs';
 import { credentialResolver } from './routing.mjs';
 import { SubscriptionAccounts } from './subscription-oauth.mjs';
@@ -39,7 +40,7 @@ export function workerServer(worker, token, { subscriptionAccounts } = {}) {
         case 'skill_test': output = await testSkill(body.content); break;
         case 'computer': output = await worker.computer(body); break;
         case 'status': output = await worker.status(body.run); break;
-        case 'watch': output = await worker.events(body.run); break;
+        case 'watch': output = await worker.events(body.run, body.since_seq); break;
         case 'control': await worker.control(body.run, body.command); output = { acknowledged: true }; break;
         case 'evidence': {
           const image = await worker.evidence(body.run, body.evidence);
@@ -57,8 +58,8 @@ export function workerServer(worker, token, { subscriptionAccounts } = {}) {
   return server;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
-  if (Number(process.versions.node.split('.')[0]) < 26) throw new Error('The worker requires Node.js 26 or newer.');
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('The worker requires Node.js 22 or newer.');
   const config = JSON.parse(await readFile(process.env.KIKKA_WORKER_CONFIG, 'utf8'));
   const routingEnabled = process.env.KIKKA_MODEL_ROUTING === '1';
   if (!Array.isArray(config.approvedUrls) || config.approvedUrls.length < (routingEnabled ? 0 : 1) || config.approvedUrls.length > 20) throw new Error('Invalid public page allowlist.');
@@ -85,6 +86,8 @@ if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pat
   await worker.recover();
   server.listen(Number(process.env.KIKKA_WORKER_PORT ?? 3102), '127.0.0.1');
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, async () => {
-    server.close(); await worker.close(); process.exit(0);
+    await new Promise(done => server.close(done));
+    await worker.close();
+    process.exit(0);
   });
 }

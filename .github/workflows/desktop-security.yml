@@ -3,8 +3,24 @@ name: Desktop security
 on:
   push:
     branches: [main]
+    paths:
+      - 'client/src-tauri/**'
+      - 'client/package.json'
+      - 'client/bun.lock'
+      - '.github/workflows/desktop-security.yml'
   pull_request:
+    paths:
+      - 'client/src-tauri/**'
+      - 'client/package.json'
+      - 'client/bun.lock'
+      - '.github/workflows/desktop-security.yml'
+  schedule:
+    - cron: '0 7 * * 0' # weekly safety sweep
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # No signing secrets, installer builds, publishing, or production access here.
 permissions:

@@ -393,7 +393,7 @@ pub async fn delete_channel(
         .await
         .map_err(crate::api::error::internal)?;
     tx.commit().await.map_err(crate::api::error::internal)?;
-    crate::api::files::release_files_in_batches(&state.db, &files).await;
+    crate::api::files::release_files_in_batches(&state.db, state.blob_store.as_ref(), &files).await;
 
     Ok(StatusCode::NO_CONTENT)
 }

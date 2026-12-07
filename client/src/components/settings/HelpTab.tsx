@@ -132,7 +132,11 @@ export function HelpTab({ version, desktop, home, userAgent, loadStatus }: HelpT
           <li>
             Your encrypted chats come back with your recovery code, if you saved one (Settings → Privacy &amp; security).
           </li>
-          <li>Signed out everywhere and the password forgotten? That account can&apos;t be recovered; you can make a new one.</li>
+          <li>
+            Forgot your password? Use one of your single-use account recovery codes (saved in Settings → Account) via
+            {" "}<b>Forgot your password?</b> on the sign-in screen. Without a recovery code or another signed-in device,
+            the account can&apos;t be recovered.
+          </li>
         </ul>
       </div>
 

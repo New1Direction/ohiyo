@@ -17,6 +17,8 @@ pub mod instance_router;
 pub mod provision;
 pub mod ratelimit;
 pub mod search;
+pub mod storage;
+pub mod tenant_pool;
 pub mod types;
 
 use axum::{
@@ -100,6 +102,16 @@ pub struct AppState {
     /// Explicit offline travel demo. Never enables a live booking transport.
     pub travel_fixtures: bool,
     pub travel_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// Optional Cloudflare R2 / S3 blob storage backend; `None` stores blobs on local disk.
+    pub blob_store: Option<storage::BlobStore>,
+    /// Immediate wake signal for the push dispatcher when new deliveries are queued.
+    pub push_notify: std::sync::Arc<tokio::sync::Notify>,
+    /// Unix timestamp of the last persisted `server_heartbeat` write (throttles idle ticks).
+    pub last_heartbeat_write: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    /// Per-tenant upload directory override (set for pooled communities; `None` reads `OHIYO_UPLOAD_DIR`).
+    pub upload_dir: Option<std::path::PathBuf>,
+    /// Lazy LRU SQLite-per-tenant router pool for pooled free-tier communities.
+    pub tenant_pool: tenant_pool::TenantPool,
 }
 
 /// Build a fresh [`AppState`] around a database pool, initialising all the in-memory
@@ -144,6 +156,11 @@ pub fn build_state(db: SqlitePool) -> AppState {
         kikka: api::burrow::agent::Kikka::from_env(),
         travel_fixtures: std::env::var("BURROW_TRAVEL_FIXTURES").as_deref() == Ok("1"),
         travel_lock: Default::default(),
+        blob_store: storage::BlobStore::from_env(),
+        push_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+        last_heartbeat_write: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0)),
+        upload_dir: None,
+        tenant_pool: tenant_pool::TenantPool::from_env(),
     }
 }
 
@@ -205,30 +222,43 @@ pub fn spawn_sweeper(state: AppState, period: std::time::Duration) -> tokio::tas
             api::calls::sweep_stale_logs(&state).await;
             // Event reminders: 15 minutes before and at the start.
             api::events::send_due_reminders(&state, types::now_unix()).await;
+            // Prune Burrow rate-limit history older than 24 h.
+            api::burrow::sweep_attempts(&state).await;
         }
     })
 }
 
-/// Content-free push delivery, every `period`, on its own task: a slow push provider
-/// delays only the next dispatch, never the sweeps.
+/// Content-free push delivery: wakes immediately when a push is enqueued or every `period`
+/// for backoff retries, on its own task so a slow push provider delays only the next
+/// dispatch and never the sweeps.
 pub fn spawn_push_dispatcher(
     state: AppState,
     period: std::time::Duration,
 ) -> tokio::task::JoinHandle<()> {
-    spawn_periodic(period, move || {
-        let state = state.clone();
-        async move {
-            // Real outbound push delivery is opt-in: self-hosters without provider
-            // credentials can keep content-free queueing without burning attempts.
-            if !api::push::dispatcher_should_run() {
-                return;
+    use futures_util::FutureExt;
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = state.push_notify.notified() => {}
+                _ = tokio::time::sleep(period) => {}
             }
-            match api::push::dispatch_queued(&state, 100).await {
-                Ok(result) if result.attempted > 0 => {
-                    tracing::info!(?result, "content-free push dispatch batch complete");
+            let tick_state = state.clone();
+            let res = std::panic::AssertUnwindSafe(async move {
+                if !api::push::dispatcher_should_run() {
+                    return;
                 }
-                Ok(_) => {}
-                Err(e) => tracing::warn!("content-free push dispatch failed: {e}"),
+                match api::push::dispatch_queued(&tick_state, 100).await {
+                    Ok(result) if result.attempted > 0 => {
+                        tracing::info!(?result, "content-free push dispatch batch complete");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("content-free push dispatch failed: {e}"),
+                }
+            })
+            .catch_unwind()
+            .await;
+            if res.is_err() {
+                tracing::error!("push dispatcher panicked — continuing the loop");
             }
         }
     })
@@ -492,18 +522,9 @@ async fn health(State(state): State<AppState>) -> Result<&'static str, StatusCod
     }
 }
 
-/// Assemble the full application router with the production middleware stack
-/// (security headers, permissive CORS, 16 MiB default body limit). The returned
-/// `Router` still needs connect-info wired in by the caller via
-/// `into_make_service_with_connect_info::<SocketAddr>()` so IP-based rate limiting
-/// sees the real peer address.
-pub fn build_app(state: AppState) -> Router {
-    // CORS: locked down to an explicit allowlist when `CORS_ALLOWED_ORIGINS` is set
-    // (comma-separated, e.g. `tauri://localhost,https://tauri.localhost` for the
-    // desktop app). Left permissive by default so dev and the bearer-token desktop
-    // client aren't broken — auth is via the Authorization header, not cookies, so a
-    // browser can't ride an ambient session cross-origin. Tighten this before a
-    // cookie-based session move.
+/// Assemble the tenant-scoped API + gateway + file-serving router without the outermost
+/// multi-tenant `instance_router` layer (used both for pooled tenants and inside `build_app`).
+pub fn build_tenant_router(state: AppState) -> Router {
     let cors = match std::env::var("CORS_ALLOWED_ORIGINS") {
         Ok(raw) if !raw.trim().is_empty() => CorsLayer::new()
             .allow_origin(parse_cors_origins(&raw))
@@ -514,9 +535,6 @@ pub fn build_app(state: AppState) -> Router {
             .allow_methods(Any)
             .allow_headers(Any),
     };
-
-    // The Instant-Servers edge router needs the DB; clone state before it's moved in.
-    let router_state = state.clone();
 
     Router::new()
         .nest("/api/v1", api::router())
@@ -529,8 +547,20 @@ pub fn build_app(state: AppState) -> Router {
         .layer(cors)
         // 16 MiB default for JSON/avatar/emoji; the /upload route overrides to 2 GiB.
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+}
+
+/// Assemble the full application router with the production middleware stack
+/// (security headers, permissive CORS, 16 MiB default body limit). The returned
+/// `Router` still needs connect-info wired in by the caller via
+/// `into_make_service_with_connect_info::<SocketAddr>()` so IP-based rate limiting
+/// sees the real peer address.
+pub fn build_app(state: AppState) -> Router {
+    // The Instant-Servers edge router needs the DB + tenant pool; clone state before it's moved in.
+    let router_state = state.clone();
+
+    build_tenant_router(state)
         // Outermost: route `<sub>.ohiyo.gg` straight to its provisioned machine via
-        // fly-replay, before any normal handling. Passthrough for every other Host.
+        // fly-replay or in-process pooled tenant DB, before normal handling.
         .layer(axum::middleware::from_fn_with_state(
             router_state,
             instance_router::instance_router,

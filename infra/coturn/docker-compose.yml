@@ -10,8 +10,8 @@ services:
     command: >
       -c /etc/coturn/turnserver.conf
       --static-auth-secret=${TURN_SECRET:?set TURN_SECRET — must equal the Ohiyo server TURN_SECRET}
-      --realm=${TURN_REALM}
-      --external-ip=${TURN_EXTERNAL_IP}
+      --realm=${TURN_REALM:?set TURN_REALM — your TURN domain}
+      --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP — public IP of this host}
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
       - ./certs:/etc/coturn/certs:ro    # fullchain.pem + privkey.pem

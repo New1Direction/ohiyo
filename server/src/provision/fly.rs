@@ -17,6 +17,7 @@ pub struct FlyProvisioner {
     token: String,
     app: String,
     image: String,
+    api_base: Option<String>,
     client: reqwest::Client,
 }
 
@@ -31,6 +32,7 @@ impl FlyProvisioner {
             app: std::env::var("FLY_INSTANCES_APP").unwrap_or_else(|_| "ohiyo-instances".into()),
             image: std::env::var("FLY_IMAGE")
                 .unwrap_or_else(|_| "registry.fly.io/ohiyo-instances:latest".into()),
+            api_base: None,
             client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
@@ -38,8 +40,19 @@ impl FlyProvisioner {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_api_base(mut self, api_base: impl Into<String>) -> Self {
+        self.api_base = Some(api_base.into());
+        self
+    }
+
     fn base(&self) -> String {
-        format!("https://api.machines.dev/v1/apps/{}", self.app)
+        let root = self
+            .api_base
+            .as_deref()
+            .unwrap_or("https://api.machines.dev/v1")
+            .trim_end_matches('/');
+        format!("{root}/apps/{}", self.app)
     }
 
     /// Create a persistent volume for this instance and return its id. A machine without
@@ -73,6 +86,37 @@ impl FlyProvisioner {
         Ok(id.to_string())
     }
 
+    async fn create_machine(&self, body: &Value) -> Result<String, ProvisionError> {
+        let res = self
+            .client
+            .post(format!("{}/machines", self.base()))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| ProvisionError::Upstream(e.to_string()))?;
+        if !res.status().is_success() {
+            return Err(ProvisionError::Upstream(format!(
+                "fly create returned {}",
+                res.status()
+            )));
+        }
+        let v: Value = res
+            .json()
+            .await
+            .map_err(|e| ProvisionError::Upstream(e.to_string()))?;
+        // An empty machine_id would make every later status/destroy call target nothing —
+        // treat a missing id as an upstream failure rather than yielding "".
+        let machine_id = v["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ProvisionError::Upstream("fly create returned no machine id".to_string())
+            })?
+            .to_string();
+        Ok(machine_id)
+    }
+
     /// The Fly Machines `POST /machines` body for one instance. Pure — unit-tested.
     fn machine_config(&self, req: &ProvisionRequest, volume_id: &str) -> Value {
         json!({
@@ -96,7 +140,9 @@ impl FlyProvisioner {
                         { "port": 80, "handlers": ["http"] }
                     ],
                     "protocol": "tcp",
-                    "internal_port": 3000
+                    "internal_port": 3000,
+                    "autostop": "stop",
+                    "autostart": true
                 }],
                 "mounts": [{ "volume": volume_id, "path": "/data" }],
                 "guest": { "cpu_kind": "shared", "cpus": 1, "memory_mb": 512 },
@@ -116,38 +162,25 @@ impl MachineProvisioner for FlyProvisioner {
     async fn provision(&self, req: ProvisionRequest) -> Result<ProvisionedMachine, ProvisionError> {
         let volume_id = self.create_volume(&req.region).await?;
         let body = self.machine_config(&req, &volume_id);
-        let res = self
-            .client
-            .post(format!("{}/machines", self.base()))
-            .bearer_auth(&self.token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| ProvisionError::Upstream(e.to_string()))?;
-        if !res.status().is_success() {
-            return Err(ProvisionError::Upstream(format!(
-                "fly create returned {}",
-                res.status()
-            )));
+        match self.create_machine(&body).await {
+            Ok(machine_id) => Ok(ProvisionedMachine {
+                machine_id,
+                volume_id,
+                state: MachineState::Starting,
+            }),
+            Err(err) => {
+                // Destroy the freshly created volume so failed machine creation never leaks
+                // billable orphaned storage on Fly.
+                if let Err(cleanup_err) = self.destroy_volume(&volume_id).await {
+                    tracing::warn!(
+                        %volume_id,
+                        error = %cleanup_err,
+                        "failed to clean up orphaned Fly volume after machine creation error"
+                    );
+                }
+                Err(err)
+            }
         }
-        let v: Value = res
-            .json()
-            .await
-            .map_err(|e| ProvisionError::Upstream(e.to_string()))?;
-        // An empty machine_id would make every later status/destroy call target nothing —
-        // treat a missing id as an upstream failure rather than yielding "".
-        let machine_id = v["id"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                ProvisionError::Upstream("fly create returned no machine id".to_string())
-            })?
-            .to_string();
-        Ok(ProvisionedMachine {
-            machine_id,
-            volume_id,
-            state: MachineState::Starting,
-        })
     }
 
     async fn status(&self, machine_id: &str) -> Result<MachineState, ProvisionError> {
@@ -280,6 +313,7 @@ mod tests {
             token: "t".into(),
             app: "ohiyo-instances".into(),
             image: "registry.fly.io/ohiyo-instances:latest".into(),
+            api_base: None,
             client: reqwest::Client::new(),
         };
         let cfg = p.machine_config(&req(), "vol_abc123");
@@ -305,5 +339,69 @@ mod tests {
             .is_empty());
         assert_eq!(cfg["config"]["checks"]["health"]["path"], "/healthz");
         assert_eq!(cfg["config"]["env"]["MIN_FREE_DISK_BYTES"], "268435456");
+        assert_eq!(cfg["config"]["services"][0]["autostop"], "stop");
+        assert_eq!(cfg["config"]["services"][0]["autostart"], true);
+    }
+
+    #[tokio::test]
+    async fn provision_cleans_up_volume_when_machine_create_fails() {
+        use axum::{
+            extract::{Path, State},
+            http::StatusCode,
+            routing::{delete, post},
+            Json, Router,
+        };
+        use std::sync::{Arc, Mutex};
+
+        let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let app = Router::new()
+            .route(
+                "/apps/ohiyo-instances/volumes",
+                post(|State(log): State<Arc<Mutex<Vec<String>>>>| async move {
+                    log.lock().unwrap().push("create_volume".into());
+                    (StatusCode::CREATED, Json(json!({ "id": "vol_orphan_1" })))
+                }),
+            )
+            .route(
+                "/apps/ohiyo-instances/machines",
+                post(|State(log): State<Arc<Mutex<Vec<String>>>>| async move {
+                    log.lock().unwrap().push("create_machine_fail".into());
+                    (StatusCode::INTERNAL_SERVER_ERROR, "boom")
+                }),
+            )
+            .route(
+                "/apps/ohiyo-instances/volumes/{id}",
+                delete(
+                    |Path(id): Path<String>, State(log): State<Arc<Mutex<Vec<String>>>>| async move {
+                        log.lock().unwrap().push(format!("delete_volume:{id}"));
+                        StatusCode::OK
+                    },
+                ),
+            )
+            .with_state(events.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let p = FlyProvisioner {
+            token: "t".into(),
+            app: "ohiyo-instances".into(),
+            image: "registry.fly.io/ohiyo-instances:latest".into(),
+            api_base: None,
+            client: reqwest::Client::new(),
+        }
+        .with_api_base(format!("http://{addr}"));
+
+        let err = p.provision(req()).await.unwrap_err();
+        assert!(matches!(err, ProvisionError::Upstream(_)));
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "create_volume".to_owned(),
+                "create_machine_fail".to_owned(),
+                "delete_volume:vol_orphan_1".to_owned(),
+            ]
+        );
     }
 }

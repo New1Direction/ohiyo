@@ -481,7 +481,7 @@ pub async fn delete_thread(
     if gone == 0 {
         return Err((StatusCode::NOT_FOUND, "thread not found".into()));
     }
-    crate::api::files::release_files_in_batches(&state.db, &files).await;
+    crate::api::files::release_files_in_batches(&state.db, state.blob_store.as_ref(), &files).await;
     if let Some(parent_id) = thread.parent_id {
         broadcast_to_channel(
             &state,

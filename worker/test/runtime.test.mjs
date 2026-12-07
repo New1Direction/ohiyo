@@ -378,3 +378,22 @@ test('Stop does not wait for async final-message reads and late publication cann
   assert.equal((await worker.events(id)).filter(e => e.type === 'final_message').length, 0);
   assert.equal(calls(), 1);
 });
+
+test('recover keeps terminal runs closed until lazily requested and events support sinceSeq', async t => {
+  const { worker } = await setup(t, { reply: async () => answer([{ type: 'text', text: 'Completed fixture' }]) });
+  const id = await worker.start(admission('lazy-recover'));
+  await until(async () => (await worker.status(id)).state === 'Completed');
+  const all = await worker.events(id);
+  assert.ok(all.length >= 2);
+  const delta = await worker.events(id, all[0].seq);
+  assert.deepEqual(delta, all.slice(1));
+
+  await worker.close();
+  await worker.recover();
+  assert.equal(worker.runs.has(id), false, 'Completed run stays closed after recover');
+  const reopened = await worker.status(id);
+  assert.equal(reopened.state, 'Completed');
+  assert.equal(worker.runs.has(id), true, 'Run reopens lazily when inspected');
+  await worker.releaseRun(id);
+  assert.equal(worker.runs.has(id), false, 'releaseRun closes terminal handle on demand');
+});

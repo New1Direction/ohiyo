@@ -85,7 +85,7 @@ not claims that this guide has tested your DNS/TLS/firewall or production data.
   value. Verify authenticated runtime config discovery and multi-client media;
   do not use the development key or assume the example stack supplies public TLS.
 * AI is off. An advanced operator may separately review the existing
-  [embedded Pi worker contract](../DEPLOY.md#optional-cohosted-school-practice-worker-railway-api-service-only).
+  [embedded Pi worker contract](../DEPLOY.md#optional-cohosted-school-practice-worker).
   It requires explicit private credentials, routing, consent and stable encryption
   keys. Keep it embedded/loopback-only and all its durable state at `/data/kikka`.
   No separate worker service/port is supplied here. Do not use this baseline's backup

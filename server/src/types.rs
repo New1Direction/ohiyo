@@ -350,28 +350,31 @@ impl NotificationSetting {
 // ── WebSocket gateway events ───────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadyPayload {
+    pub user: PublicUser,
+    pub servers: Vec<ServerWithChannels>,
+    pub dms: Vec<Channel>,
+    /// channel_id → the other person in each 1:1 DM. The channel itself is named
+    /// "dm", so without this a client can't say who a chat is with.
+    #[serde(default)]
+    pub dm_peers: std::collections::HashMap<String, PublicUser>,
+    /// channel_id → unread message count (newer than the user's read cursor). Lets
+    /// the client seed unread badges on connect instead of starting from zero.
+    #[serde(default)]
+    pub unread: std::collections::HashMap<String, i64>,
+    /// The account's notification settings for the spaces and chats listed above.
+    #[serde(default)]
+    pub notification_settings: Vec<NotificationSetting>,
+    /// The threads the account follows (in channels it can see); their unread counts
+    /// are in `unread`.
+    #[serde(default)]
+    pub followed_threads: Vec<ThreadSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", content = "d")]
 pub enum GatewayEvent {
-    Ready {
-        user: PublicUser,
-        servers: Vec<ServerWithChannels>,
-        dms: Vec<Channel>,
-        /// channel_id → the other person in each 1:1 DM. The channel itself is named
-        /// "dm", so without this a client can't say who a chat is with.
-        #[serde(default)]
-        dm_peers: std::collections::HashMap<String, PublicUser>,
-        /// channel_id → unread message count (newer than the user's read cursor). Lets
-        /// the client seed unread badges on connect instead of starting from zero.
-        #[serde(default)]
-        unread: std::collections::HashMap<String, i64>,
-        /// The account's notification settings for the spaces and chats listed above.
-        #[serde(default)]
-        notification_settings: Vec<NotificationSetting>,
-        /// The threads the account follows (in channels it can see); their unread counts
-        /// are in `unread`.
-        #[serde(default)]
-        followed_threads: Vec<ThreadSummary>,
-    },
+    Ready(Box<ReadyPayload>),
     MessageCreate(MessageWithAuthor),
     /// A message's content/pinned state changed (edit or pin/unpin).
     MessageUpdate(MessageWithAuthor),

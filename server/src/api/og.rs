@@ -95,7 +95,7 @@ pub struct OgQuery {
     pub url: String,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Clone, Serialize, Default)]
 pub struct OgData {
     pub url: String,
     pub title: Option<String>,
@@ -141,10 +141,20 @@ fn pinned_client(host: &str, addr: SocketAddr) -> Option<reqwest::Client> {
         .ok()
 }
 
-/// Max bytes buffered from a previewed page — bounds memory on large/hostile pages.
-const MAX_BODY_BYTES: usize = 512 * 1024;
+/// Max bytes buffered from a previewed page — parse_og only inspects the `<head>` slice.
+const MAX_BODY_BYTES: usize = 64 * 1024;
 /// Max redirect hops, each re-validated against the SSRF guard.
 const MAX_REDIRECTS: usize = 5;
+const OG_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(900);
+const OG_CACHE_MAX_ENTRIES: usize = 500;
+
+fn og_cache(
+) -> &'static tokio::sync::RwLock<std::collections::HashMap<String, (std::time::Instant, OgData)>> {
+    static CACHE: std::sync::OnceLock<
+        tokio::sync::RwLock<std::collections::HashMap<String, (std::time::Instant, OgData)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::RwLock::new(std::collections::HashMap::new()))
+}
 
 /// GET `url`, manually following up to `MAX_REDIRECTS` redirects. On every hop we
 /// resolve the host, validate that ALL resolved addresses are public, then pin the
@@ -254,34 +264,44 @@ pub(crate) async fn fetch_og_data(url: &str) -> Option<OgData> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return None;
     }
-    if !is_public_url(url).await {
-        return None;
+
+    if let Some((fetched_at, cached)) = og_cache().read().await.get(url) {
+        if fetched_at.elapsed() < OG_CACHE_TTL {
+            return Some(cached.clone());
+        }
     }
 
     // ── Specialised handlers for sites that block generic scrapers ────────────
 
     // YouTube / youtu.be / Shorts / Live / Embed → use oEmbed API.
-    if is_youtube_url(url) {
+    let resolved = if is_youtube_url(url) {
+        if !is_public_url(url).await {
+            return None;
+        }
         let oembed_url = format!(
             "https://www.youtube.com/oembed?url={}&format=json",
             urlencoding::encode(url)
         );
         if let Ok(res) = http().get(&oembed_url).send().await {
             if let Ok(data) = res.json::<serde_json::Value>().await {
-                return Some(OgData {
+                Some(OgData {
                     url: url.to_owned(),
                     title: data["title"].as_str().map(str::to_owned),
                     description: data["author_name"].as_str().map(|a| format!("by {a}")),
                     image: data["thumbnail_url"].as_str().map(str::to_owned),
                     site_name: Some("YouTube".into()),
                     favicon: Some("https://www.youtube.com/favicon.ico".into()),
-                });
+                })
+            } else {
+                None
             }
+        } else {
+            None
         }
-    }
-
-    // GitHub repos → use GitHub public API (no auth for public repos)
-    if let Some(path) = url.strip_prefix("https://github.com/") {
+    } else if let Some(path) = url.strip_prefix("https://github.com/") {
+        if !is_public_url(url).await {
+            return None;
+        }
         let parts: Vec<&str> = path.trim_end_matches('/').splitn(3, '/').collect();
         if parts.len() >= 2 && !parts[1].is_empty() {
             let api_url = format!("https://api.github.com/repos/{}/{}", parts[0], parts[1]);
@@ -297,7 +317,7 @@ pub(crate) async fn fetch_og_data(url: &str) -> Option<OgData> {
                     let lang = data["language"].as_str().unwrap_or("");
                     let desc = data["description"].as_str().unwrap_or("").to_owned();
                     let full = data["full_name"].as_str().unwrap_or("").to_owned();
-                    return Some(OgData {
+                    Some(OgData {
                         url: url.to_owned(),
                         title: Some(full),
                         description: Some(format!("{desc} · ⭐ {stars} · {lang}")),
@@ -307,12 +327,27 @@ pub(crate) async fn fetch_og_data(url: &str) -> Option<OgData> {
                         )),
                         site_name: Some("GitHub".into()),
                         favicon: Some("https://github.com/favicon.ico".into()),
-                    });
+                    })
+                } else {
+                    None
                 }
+            } else {
+                None
             }
+        } else {
+            None
         }
+    } else {
+        None
+    };
+
+    if let Some(og) = resolved {
+        cache_og(url, &og).await;
+        return Some(og);
     }
 
+    // Generic path: fetch_guarded validates public IPs and pins connections on every hop,
+    // avoiding a duplicate DNS lookup before fetching.
     let response = fetch_guarded(url).await?;
 
     let content_type = response
@@ -322,19 +357,38 @@ pub(crate) async fn fetch_og_data(url: &str) -> Option<OgData> {
         .unwrap_or("")
         .to_owned();
 
-    if !content_type.contains("text/html") {
+    let og = if !content_type.contains("text/html") {
         // Not HTML — return bare URL info (still useful for images/video)
-        return Some(OgData {
+        OgData {
             url: url.to_owned(),
             ..Default::default()
-        });
+        }
+    } else {
+        // Cap the body so a hostile/huge page can't OOM the (spawned, unbounded) task.
+        let html = read_capped(response).await?;
+
+        // Parse OG tags with a lightweight regex-free parser.
+        parse_og(url, &html)
+    };
+    cache_og(url, &og).await;
+    Some(og)
+}
+
+async fn cache_og(url: &str, og: &OgData) {
+    let mut cache = og_cache().write().await;
+    if cache.len() >= OG_CACHE_MAX_ENTRIES {
+        cache.retain(|_, (at, _)| at.elapsed() < OG_CACHE_TTL);
+        if cache.len() >= OG_CACHE_MAX_ENTRIES {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
     }
-
-    // Cap the body so a hostile/huge page can't OOM the (spawned, unbounded) task.
-    let html = read_capped(response).await?;
-
-    // Parse OG tags with a lightweight regex-free parser.
-    Some(parse_og(url, &html))
+    cache.insert(url.to_owned(), (std::time::Instant::now(), og.clone()));
 }
 
 /// Resolve a meta image URL against the page URL and accept only http(s) — blocks

@@ -5,12 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # Quality gate so regressions can't merge. Every step is a hard gate — a failing
 # format check, lint, build, or test blocks the merge.
 jobs:
   client:
     name: Client (lint · types · unit · build)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: client
@@ -39,6 +44,7 @@ jobs:
   server:
     name: Server (build · test)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: server
@@ -67,12 +73,32 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+  worker:
+    name: Worker (unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - run: npm ci
+      - name: Run worker tests
+        run: npm test
+
   desktop:
     name: Desktop (check · test)
     # Same runner image and system libraries as release.yml, so a build that passes here is
     # one the release workflow can also build. Without this job nothing compiles the Tauri
     # crate until a version tag is pushed, so a bad dependency bump would only show up then.
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: client/src-tauri
@@ -106,6 +132,7 @@ jobs:
   selfhost:
     name: Self-hosting (config · recovery)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -133,11 +160,18 @@ jobs:
   audit:
     name: Dependency advisories
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
       - name: bun audit (client dependencies)
         working-directory: client
         # Reads client/bun.lock. Unlike the old `npm audit --omit=dev`, this also covers
@@ -150,43 +184,16 @@ jobs:
         working-directory: server
         # RUSTSEC-2023-0071 (rsa, timing side channel) has no fixed release yet.
         run: cargo audit --deny unsound --ignore RUSTSEC-2023-0071
-
-  audit-desktop:
-    name: Dependency advisories (desktop)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2
-        with:
-          tool: cargo-audit
       - name: cargo audit (desktop)
         run: cargo audit --deny unsound --file client/src-tauri/Cargo.lock
       - name: cargo audit (standalone vault)
         run: cargo audit --deny unsound --file client/src-tauri/crates/vault/Cargo.lock
       - name: cargo audit (standalone secure memory)
         run: cargo audit --deny unsound --file client/src-tauri/crates/goodnight/Cargo.lock
-
-  audit-worker:
-    name: Dependency advisories (worker)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 26
       - name: npm audit (worker lockfile, including dev dependencies)
         working-directory: worker
         run: npm audit --audit-level=low
-
-  audit-browser:
-    name: Dependency advisories (browser engine)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.11'
-      - name: Install Python auditor
-        run: python -m pip install pip-audit==2.10.1
       - name: pip-audit (browser engine, including transitive dependencies)
-        run: python -m pip_audit --strict --requirement worker/browser-engine/requirements.txt
+        run: |
+          python -m pip install pip-audit==2.10.1
+          python -m pip_audit --strict --requirement worker/browser-engine/requirements.txt

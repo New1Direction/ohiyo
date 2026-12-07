@@ -337,8 +337,17 @@ pub async fn broadcast_to_channel(state: &AppState, channel_id: &str, event: &Ga
                     );
                         Vec::new()
                     });
-            let mut visible = Vec::with_capacity(members.len());
-            for uid in members {
+            // Only connected sessions need permission checks and delivery, saving N+1 queries
+            // on offline server members.
+            let online_members: Vec<String> = {
+                let map = state.sessions.read().unwrap_or_else(|e| e.into_inner());
+                members
+                    .into_iter()
+                    .filter(|uid| map.get(uid).is_some_and(|c| !c.is_empty()))
+                    .collect()
+            };
+            let mut visible = Vec::with_capacity(online_members.len());
+            for uid in online_members {
                 if crate::api::roles::has_channel_perm(
                     state,
                     channel_id,
@@ -474,8 +483,9 @@ async fn handle_socket(
     token_version: i64,
     state: AppState,
 ) {
-    // Generous capacity — WebRTC ICE trickle is chatty (dozens of candidates/sec).
-    let (tx, mut rx) = broadcast::channel::<GatewayEvent>(1024);
+    // Bounded capacity — WebRTC ICE trickle is chatty, while 512 keeps idle socket RAM small
+    // (exceeding it cleanly emits a fresh Ready resync snapshot).
+    let (tx, mut rx) = broadcast::channel::<GatewayEvent>(512);
 
     let conn_id = next_conn_id();
     match register_connection(&state, &user_id, conn_id, tx.clone(), token_version).await {
@@ -1670,7 +1680,7 @@ async fn build_ready(user_id: &str, state: &AppState) -> anyhow::Result<GatewayE
         })
         .collect();
 
-    Ok(GatewayEvent::Ready {
+    Ok(GatewayEvent::Ready(Box::new(crate::types::ReadyPayload {
         user: PublicUser::from(user),
         servers: server_list,
         dms,
@@ -1678,7 +1688,7 @@ async fn build_ready(user_id: &str, state: &AppState) -> anyhow::Result<GatewayE
         unread,
         notification_settings,
         followed_threads,
-    })
+    })))
 }
 
 #[cfg(test)]

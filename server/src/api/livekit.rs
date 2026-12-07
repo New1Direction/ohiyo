@@ -112,6 +112,18 @@ pub async fn create_livekit_token(
     if !user_can_access(&state, &channel_id, &auth.0).await {
         return Err((StatusCode::FORBIDDEN, "no access to this channel".into()));
     }
+    let channel_type: Option<String> =
+        sqlx::query_scalar("SELECT channel_type FROM channels WHERE id = ?")
+            .bind(&channel_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::api::error::internal)?;
+    if !matches!(channel_type.as_deref(), Some("voice" | "dm" | "group_dm")) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "livekit tokens are only available for voice or DM channels".into(),
+        ));
+    }
 
     let name: String =
         sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = ?")

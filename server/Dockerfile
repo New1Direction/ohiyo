@@ -43,13 +43,12 @@ RUN npm ci --ignore-scripts --omit=dev
 COPY worker/src ./src
 COPY worker/config/practice-routing.json worker/config/practice-worker.json ./config/
 
-# ── Runtime stage ─────────────────────────────────────────────────────────────
-# reqwest uses rustls (no OpenSSL) and sqlx bundles SQLite, so the runtime image
-# needs no system OpenSSL. Node and tini support the opt-in worker. WORKDIR is
-# the volume mount point: the DB and relative `uploads/` directory persist here.
-FROM debian:bookworm-slim AS runtime
+# ── Runtime stage (chat-only slim target, no Node.js) ────────────────────────
+# sqlx bundles SQLite; the `openssl` crate (Web Push ECDH/VAPID) dynamically links
+# libssl3. WORKDIR is the volume mount point: DB and relative `uploads/` live here.
+FROM debian:bookworm-slim AS runtime-chat
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libatomic1 tini \
+    && apt-get install -y --no-install-recommends ca-certificates libssl3 tini \
     && rm -rf /var/lib/apt/lists/*
 
 # Litestream — continuous SQLite replication for point-in-time backups. Installed
@@ -64,16 +63,8 @@ RUN dpkg -i /tmp/litestream.deb && rm /tmp/litestream.deb
 WORKDIR /data
 COPY --from=builder /build/server/target/release/server /usr/local/bin/ohiyo-server
 COPY --from=discrawl-builder /usr/local/bin/discrawl /usr/local/bin/discrawl
-COPY --from=worker-builder /usr/local/bin/node /usr/local/bin/node
-COPY --from=worker-builder /opt/ohiyo-worker /opt/ohiyo-worker
 COPY server/docker-entrypoint.sh server/litestream-config.sh /usr/local/bin/
-COPY server/worker-supervisor.mjs /usr/local/bin/worker-supervisor.mjs
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/litestream-config.sh
-# Execute in the final Debian image: builder-stage success does not prove Node's
-# shared libraries or the installed Pi imports are available at runtime.
-# Imports alone do not start a worker, open a service port or perform inference.
-RUN node --version \
-    && node --input-type=module -e "await import('/opt/ohiyo-worker/src/server.mjs'); await import('/usr/local/bin/worker-supervisor.mjs'); const { DatabaseSync } = await import('node:sqlite'); new DatabaseSync(':memory:').close();"
 
 # Run as a dedicated non-root user. /data (the volume mount, holding the SQLite DB,
 # litestream state and uploads/) must be writable by it; the bound port :3000 is
@@ -90,3 +81,19 @@ ENV BIND_ADDR=0.0.0.0:3000 \
 
 EXPOSE 3000
 ENTRYPOINT ["docker-entrypoint.sh"]
+
+# ── Full runtime stage (adds Node.js 26 + opt-in Burrow worker) ───────────────
+FROM runtime-chat AS runtime
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=worker-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=worker-builder /opt/ohiyo-worker /opt/ohiyo-worker
+COPY server/worker-supervisor.mjs /usr/local/bin/worker-supervisor.mjs
+# Execute in the final Debian image: builder-stage success does not prove Node's
+# shared libraries or the installed Pi imports are available at runtime.
+# Imports alone do not start a worker, open a service port or perform inference.
+RUN node --version \
+    && node --input-type=module -e "await import('/opt/ohiyo-worker/src/server.mjs'); await import('/usr/local/bin/worker-supervisor.mjs'); const { DatabaseSync } = await import('node:sqlite'); new DatabaseSync(':memory:').close();"
+USER ohiyo

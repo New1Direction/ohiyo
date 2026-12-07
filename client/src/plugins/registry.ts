@@ -172,9 +172,21 @@ export class PluginManager {
   private styleElements = new Map<string, HTMLStyleElement>();
   private eventHandlers = new Map<string, Set<PluginEventHandler>>();
   // Worker sandboxes for untrusted (user-installed) plugins, keyed by plugin id.
+  // Retaining the fetched source lets disable -> re-enable spin up a fresh Worker.
   private sandboxes = new Map<string, SandboxHost>();
+  private sandboxSources = new Map<string, string>();
   private api: PluginAPI;
   private plugins: OhiyoPlugin[];
+
+  private createSandboxHost(id: string, source: string): SandboxHost {
+    const host = new SandboxHost(source, {
+      onToast: (text, type) => this.api.toast(text, type as "info" | "success" | "error" | "warn"),
+      onError: (msg) => console.warn("[plugin:sandbox] error:", msg),
+    });
+    host.bindStore(this.makeStore(id));
+    this.sandboxes.set(id, host);
+    return host;
+  }
 
   constructor(api: PluginAPI, extraPlugins: OhiyoPlugin[] = []) {
     this.api = api;
@@ -220,7 +232,11 @@ export class PluginManager {
     const plugin = this.plugins.find((p) => p.id === id);
     if (!plugin) return;
 
-    const host = this.sandboxes.get(id);
+    let host = this.sandboxes.get(id);
+    if (!host) {
+      const source = this.sandboxSources.get(id);
+      if (source !== undefined) host = this.createSandboxHost(id, source);
+    }
     if (host) {
       // Sandboxed plugin: run onLoad inside the worker; no in-page API handed out.
       host.start();
@@ -242,8 +258,12 @@ export class PluginManager {
     if (!plugin) return;
 
     const host = this.sandboxes.get(id);
-    if (host) host.terminate();
-    else plugin.onUnload?.();
+    if (host) {
+      host.terminate();
+      this.sandboxes.delete(id);
+    } else {
+      plugin.onUnload?.();
+    }
     this.styleElements.get(id)?.remove();
     this.styleElements.delete(id);
     this.loaded.delete(id);
@@ -358,6 +378,7 @@ export class PluginManager {
       throw new Error(`${manifest.name} is already added.`);
     }
     host.bindStore(this.makeStore(manifest.id));
+    this.sandboxSources.set(manifest.id, source);
     this.sandboxes.set(manifest.id, host);
 
     const plugin: OhiyoPlugin = {
@@ -396,6 +417,11 @@ export class PluginManager {
     this.unload(pluginId);
     this.sandboxes.get(pluginId)?.terminate();
     this.sandboxes.delete(pluginId);
+    this.sandboxSources.delete(pluginId);
+    localStorage.setItem(
+      ENABLED_KEY,
+      JSON.stringify(this.enabledIds().filter((id) => id !== pluginId)),
+    );
     this.plugins = this.plugins.filter((p) => p.id !== pluginId);
     // Drop the persisted entry by id. Legacy url-only entries (no id yet) are
     // kept; they get their id backfilled on the next successful reload/install.

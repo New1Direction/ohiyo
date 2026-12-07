@@ -29,17 +29,17 @@ LIVEKIT_API_SECRET=<the secret>           # the value from livekit.yaml
 ```
 
 And build the **client** with `VITE_LIVEKIT_ENABLED=true` (or let it read
-`GET /livekit/config` at runtime).
+`GET /api/v1/livekit/config` at runtime).
 
 ## How it fits together
 
-- **Server** mints a room-scoped join token: `POST /channels/{channel_id}/livekit-token`
+- **Server** mints a room-scoped join token: `POST /api/v1/channels/{channel_id}/livekit-token`
   (membership-checked). The token is a standard LiveKit HS256 JWT — room = channel id,
   identity = user id — signed with the API secret. No LiveKit SDK on the server.
 - **Client** calls that endpoint, then `room.connect(url, token)` via `livekit-client`.
   The `useWebRTCLiveKit` hook maps LiveKit room events onto the same shape the call UI
   already consumes, so `CallOverlay` is unchanged.
-- **Config discovery**: `GET /livekit/config` returns `{ enabled, url }` so the client
+- **Config discovery**: `GET /api/v1/livekit/config` returns `{ enabled, url }` so the client
   knows whether SFU mode is available.
 
 ## Verify

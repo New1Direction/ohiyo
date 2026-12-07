@@ -122,7 +122,7 @@ try {
   log("mobile friend invite/signup lands in usable chat ✓");
 
   await pageA.setInputFiles('input[aria-label="Attach files"]', VIDEO_FIXTURE);
-  await pageA.waitForTimeout(2200);
+  await pageA.locator(".kc-composer-files").waitFor({ state: "visible", timeout: 12000 });
   await pageA.locator('textarea[placeholder*="Say something"]').fill(`mobile-video-${u}`);
   await pageA.locator('form.kc-composer-shell button[aria-label="Send message"]').tap();
   await pageA.waitForSelector(".kc-video-attachment", { timeout: 12000 });

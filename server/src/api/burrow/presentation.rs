@@ -113,7 +113,7 @@ pub async fn change(
         return Err(conflict());
     }
     if body.action == "withdraw" {
-        if !current.as_ref().is_some_and(|r| r.1 == "approved") {
+        if current.as_ref().is_none_or(|r| r.1 != "approved") {
             return Err(conflict());
         }
         // Copy the attested metadata, not caller-supplied replacements.

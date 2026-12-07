@@ -17,7 +17,13 @@
 //! `{result, data: {data: [{id, title, file: {hd|md|sm|xs: {gif|webp|…: {url, width, height}}}}],
 //! current_page, per_page, has_next}}`.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+use tokio::sync::RwLock;
 
 use axum::{
     extract::{Query, State},
@@ -109,7 +115,7 @@ pub struct PageParams {
     pub page: Option<u32>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Gif {
     pub id: String,
     pub title: String,
@@ -121,12 +127,21 @@ pub struct Gif {
     pub height: u32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct GifPage {
     pub available: bool,
     pub results: Vec<Gif>,
     pub page: u32,
     pub has_next: bool,
+}
+
+const TRENDING_CACHE_TTL: Duration = Duration::from_secs(300);
+
+type TrendingCacheMap = HashMap<(String, u32), (Instant, GifPage)>;
+
+fn trending_cache() -> &'static RwLock<TrendingCacheMap> {
+    static CACHE: OnceLock<RwLock<TrendingCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 type ApiError = (StatusCode, String);
@@ -328,7 +343,19 @@ pub async fn trending(
     };
     let page = page_of(params.page)?;
     within_limit(&state, &user_id)?;
-    Ok(Json(ask_klipy(klipy, "trending", None, page).await?))
+    let key = (klipy.base_url.clone(), page);
+    if let Some((fetched_at, cached)) = trending_cache().read().await.get(&key) {
+        if fetched_at.elapsed() < TRENDING_CACHE_TTL {
+            return Ok(Json(cached.clone()));
+        }
+    }
+    let fresh = ask_klipy(klipy, "trending", None, page).await?;
+    let mut cache = trending_cache().write().await;
+    if cache.len() >= 128 {
+        cache.retain(|_, (at, _)| at.elapsed() < TRENDING_CACHE_TTL);
+    }
+    cache.insert(key, (Instant::now(), fresh.clone()));
+    Ok(Json(fresh))
 }
 
 #[cfg(test)]

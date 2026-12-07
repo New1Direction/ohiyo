@@ -265,13 +265,6 @@ async fn log_change(state: &AppState, actor_id: &str, hook: &Webhook, action: &s
     }
 }
 
-/// The file id in a stored `…/files/<id>?s=…` URL.
-fn file_id_in_url(url: &str) -> Option<String> {
-    let after = url.split("/files/").nth(1)?;
-    let id = after.split(['?', '#', '/']).next()?;
-    (!id.is_empty()).then(|| id.to_owned())
-}
-
 /// Delete a webhook's account once nothing needs it (no webhook, no messages, no files
 /// credited to it), and let its picture go if nothing else uses it.
 async fn remove_if_unused(state: &AppState, bot_id: &str) {
@@ -303,8 +296,16 @@ async fn remove_if_unused(state: &AppState, bot_id: &str) {
         tracing::warn!("couldn't remove a webhook account: {e}");
         return;
     }
-    if let Some(file_id) = avatar_url.as_deref().and_then(file_id_in_url) {
-        crate::api::files::release_files_in_batches(&state.db, &[file_id]).await;
+    if let Some(file_id) = avatar_url
+        .as_deref()
+        .and_then(crate::api::files::file_id_in_url)
+    {
+        crate::api::files::release_files_in_batches(
+            &state.db,
+            state.blob_store.as_ref(),
+            &[file_id],
+        )
+        .await;
     }
 }
 

@@ -91,8 +91,9 @@ async function startSupervisor(t, options = {}) {
   const info = name => JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8"));
   if (!options.missing) {
     await until(() => existsSync(join(dir, "worker.json")) && existsSync(join(dir, "api.json")), "both children start");
-    assert.deepEqual(info("worker").env, { ONLY_WORKER: "yes" });
-    assert.deepEqual(info("api").env, { API_SECRET: "retained" });
+    const stripDarwin = ({ __CF_USER_TEXT_ENCODING: _, ...rest }) => rest;
+    assert.deepEqual(stripDarwin(info("worker").env), { ONLY_WORKER: "yes" });
+    assert.deepEqual(stripDarwin(info("api").env), { API_SECRET: "retained" });
   }
   return { child, exit, dir, info };
 }
@@ -105,7 +106,12 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
     assert.deepEqual(await run.exit, [signal === "SIGTERM" ? 143 : 130, null]);
     for (const name of ["worker", "api"]) assert.ok(existsSync(join(run.dir, `${name}.stopped`)), `${name} stopped gracefully`);
     const pid = run.info("descendant").pid;
-    await until(() => !existsSync(`/proc/${pid}/stat`) || readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2] === "Z", "API descendant is no longer running");
+    await until(() => {
+      if (process.platform === "linux") {
+        return !existsSync(`/proc/${pid}/stat`) || readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2] === "Z";
+      }
+      try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; }
+    }, "API descendant is no longer running");
   });
 }
 
@@ -141,7 +147,6 @@ test("packaging includes locked actual Pi, Node 26, the supervisor and only work
   const lock = JSON.parse(readFileSync(join(root, "worker/package-lock.json"), "utf8"));
   for (const name of ["pi-durable", "pi-ai", "chord"]) assert.equal(lock.packages[`node_modules/@earendil-works/${name}`].version, "1.3.0");
   const patterns = name => readFileSync(join(root, name), "utf8").split("\n").filter(line => line && !line.startsWith("#"));
-  assert.deepEqual(patterns(".dockerignore"), patterns(".railwayignore"));
   for (const rule of ["!worker/package.json", "!worker/package-lock.json", "!worker/src/**", "!server/worker-supervisor.mjs", "**/.env.*", "**/node_modules"]) assert.ok(patterns(".dockerignore").includes(rule));
 });
 
@@ -195,12 +200,14 @@ test(`real Pi startup accepts ${approvedUrls.length} routed pages, stays private
   assert.equal((await fetch(`http://127.0.0.1:${port}/command`, { headers: { Authorization: `Bearer ${token}` } })).status, 409);
   assert.equal(accessCalls, 0, "startup and command-free readiness never request a model credential");
   // Linux's socket table encodes 127.0.0.1 as 0100007F. It must not be INADDR_ANY.
-  const sockets = readFileSync("/proc/net/tcp", "utf8").split("\n");
-  const socket = sockets.find(line => {
-    const fields = line.trim().split(/\s+/);
-    return fields[3] === "0A" && fields[1]?.endsWith(`:${port.toString(16).toUpperCase().padStart(4, "0")}`);
-  });
-  assert.equal(socket?.trim().split(/\s+/)[1], `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`);
+  if (process.platform === "linux") {
+    const sockets = readFileSync("/proc/net/tcp", "utf8").split("\n");
+    const socket = sockets.find(line => {
+      const fields = line.trim().split(/\s+/);
+      return fields[3] === "0A" && fields[1]?.endsWith(`:${port.toString(16).toUpperCase().padStart(4, "0")}`);
+    });
+    assert.equal(socket?.trim().split(/\s+/)[1], `0100007F:${port.toString(16).toUpperCase().padStart(4, "0")}`);
+  }
   child.kill("SIGTERM");
   assert.deepEqual(await exit, [0, null]);
 });

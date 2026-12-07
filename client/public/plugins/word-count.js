@@ -1,25 +1,28 @@
 /**
  * Word Count Plugin for Ohiyo
  *
- * Install URL: http://localhost:5173/plugins/word-count.js
- *
- * Appends word count stats to messages longer than 30 words.
- * Demonstrates user-installable plugin functionality.
+ * Install via Settings -> Plugins using this file's URL (/plugins/word-count.js).
+ * Tracks received message word counts inside the sandboxed plugin store and surfaces
+ * a gentle toast for long messages or session milestones.
  */
-export default {
+self.kikkacord.definePlugin({
   id: "word-count",
   name: "Word Count",
-  description: "Appends word/char count to messages over 30 words. Try it!",
+  description: "Tracks word counts across incoming messages inside the plugin sandbox.",
   version: "1.0.0",
   author: "Community",
 
-  transformMessage(msg) {
-    const words = msg.content.trim().split(/\s+/).filter(Boolean);
-    if (words.length < 30) return msg;
-    const chars = msg.content.length;
-    return {
-      ...msg,
-      content: `${msg.content}\n\n📊 ${words.length} words · ${chars} chars`,
-    };
+  async onMessage(msg) {
+    if (!msg || typeof msg.content !== "string") return;
+    const words = msg.content.trim().split(/\s+/).filter(Boolean).length;
+    if (words === 0) return;
+
+    const prevTotal = Number((await self.kikkacord.store.get("totalWords")) || 0);
+    const nextTotal = prevTotal + words;
+    await self.kikkacord.store.set("totalWords", nextTotal);
+
+    if (words >= 30) {
+      self.kikkacord.toast(`Long message: ${words} words (${nextTotal} total tracked)`, "info");
+    }
   },
-};
+});

@@ -64,6 +64,18 @@ pub trait MachineProvisioner: Send + Sync {
 /// `billing::provisioner_kind`.
 pub const MAX_FREE_INSTANCES: i64 = 3;
 
+/// Whether newly created free-tier communities run as lazy isolated SQLite tenants in
+/// `TenantPool` rather than spawning a dedicated Fly microVM + volume each.
+pub fn pooled_free_tier_enabled() -> bool {
+    matches!(
+        std::env::var("OHIYO_POOLED_FREE_TIER")
+            .ok()
+            .as_deref()
+            .map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 /// Slugify a display name and append a short unique suffix from the instance id, so
 /// the subdomain is human-readable yet collision-resistant (`the-roost-a1b2c3`).
 fn make_subdomain(name: &str, id: &str) -> String {
@@ -170,15 +182,24 @@ pub async fn create_instance(
         ));
     }
 
-    let req = ProvisionRequest {
-        instance_id: id.clone(),
-        subdomain: subdomain.clone(),
-        region,
-        public_url: public_url.clone(),
-        jwt_secret: gen_jwt_secret(),
+    let provisioned = if pooled_free_tier_enabled() {
+        Ok(ProvisionedMachine {
+            machine_id: format!("{}{id}", crate::tenant_pool::POOLED_MACHINE_PREFIX),
+            volume_id: format!("{}{id}", crate::tenant_pool::POOLED_VOLUME_PREFIX),
+            state: MachineState::Started,
+        })
+    } else {
+        let req = ProvisionRequest {
+            instance_id: id.clone(),
+            subdomain: subdomain.clone(),
+            region,
+            public_url: public_url.clone(),
+            jwt_secret: gen_jwt_secret(),
+        };
+        provisioner.provision(req).await
     };
 
-    match provisioner.provision(req).await {
+    match provisioned {
         Ok(m) => {
             sqlx::query(
                 "UPDATE hosted_instances
@@ -253,10 +274,12 @@ pub async fn sleep_instance(
         ));
     }
     let machine_id = machine_id_or_conflict(&inst)?;
-    provisioner
-        .stop(machine_id)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    if !machine_id.starts_with(crate::tenant_pool::POOLED_MACHINE_PREFIX) {
+        provisioner
+            .stop(machine_id)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    }
     update_instance_status(db, id, "sleeping").await
 }
 
@@ -274,10 +297,12 @@ pub async fn wake_instance(
         .execute(db)
         .await
         .map_err(crate::api::error::internal)?;
-    provisioner
-        .start(machine_id)
-        .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    if !machine_id.starts_with(crate::tenant_pool::POOLED_MACHINE_PREFIX) {
+        provisioner
+            .start(machine_id)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    }
     update_instance_status(db, id, "healthy").await
 }
 
@@ -346,14 +371,22 @@ pub async fn delete_instance(
     .map_err(crate::api::error::internal)?
     .ok_or((StatusCode::NOT_FOUND, "instance not found".to_string()))?;
 
-    if let Some(machine_id) = inst.machine_id.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(machine_id) = inst
+        .machine_id
+        .as_deref()
+        .filter(|s| !s.is_empty() && !s.starts_with(crate::tenant_pool::POOLED_MACHINE_PREFIX))
+    {
         match provisioner.destroy(machine_id).await {
             Ok(()) | Err(ProvisionError::NotFound) => {}
             Err(e) => return Err((StatusCode::BAD_GATEWAY, e.to_string())),
         }
     }
 
-    if let Some(volume_id) = inst.volume_id.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(volume_id) = inst
+        .volume_id
+        .as_deref()
+        .filter(|s| !s.is_empty() && !s.starts_with(crate::tenant_pool::POOLED_VOLUME_PREFIX))
+    {
         match provisioner.destroy_volume(volume_id).await {
             Ok(()) | Err(ProvisionError::NotFound) => {}
             Err(e) => return Err((StatusCode::BAD_GATEWAY, e.to_string())),

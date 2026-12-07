@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import math
+import os
 import re
 import sqlite3
 
@@ -130,6 +131,20 @@ class BrowserControl:
             elif current["phase"] != "human":
                 raise ValueError("human control unavailable")
             elif action == "frame":
+                fmt = os.environ.get("KIKKA_FRAME_FORMAT", "png").strip().lower()
+                if fmt == "jpeg":
+                    frame = await self.engine.page.screenshot(
+                        type="jpeg", quality=65, full_page=False, timeout=10000
+                    )
+                    if len(frame) > 3_000_000:
+                        raise ValueError("frame too large")
+                    return {
+                        "session_id": session,
+                        "generation": self.engine.scope["generation"],
+                        "phase": "human",
+                        "format": "jpeg",
+                        "jpeg": base64.b64encode(frame).decode(),
+                    }
                 png = await self.engine.page.screenshot(type="png", full_page=False, timeout=10000)
                 if len(png) > 3_000_000:
                     raise ValueError("frame too large")

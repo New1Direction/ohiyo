@@ -30,6 +30,7 @@ pub struct CostQuery {
     pub communities: Option<u32>,
     pub paid: Option<u32>,
     pub free_active_ratio: Option<f64>,
+    pub architecture: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,11 +42,13 @@ pub struct CostLine {
 
 #[derive(Debug, Serialize)]
 pub struct CostModel {
+    pub architecture: &'static str,
     pub communities: u32,
     pub paid: u32,
     pub free: u32,
     pub estimated_monthly_usd: f64,
     pub estimated_revenue_usd: f64,
+    pub stripe_fees_usd: f64,
     pub gross_margin_usd: f64,
     pub assumptions: Vec<CostLine>,
     pub note: &'static str,
@@ -71,10 +74,11 @@ pub async fn status_summary(
         }),
         Err(e) => {
             ok = false;
+            tracing::error!("reliability db check failed: {e}");
             components.push(ComponentStatus {
                 name: "database",
                 status: "degraded",
-                detail: format!("SQLite query failed: {e}"),
+                detail: "SQLite query failed".into(),
             });
         }
     }
@@ -136,47 +140,75 @@ pub async fn cost_model(Query(q): Query<CostQuery>) -> Json<CostModel> {
     let paid = q.paid.unwrap_or(10).min(communities);
     let free = communities - paid;
     let free_active_ratio = q.free_active_ratio.unwrap_or(0.15).clamp(0.0, 1.0);
+    let dedicated = q
+        .architecture
+        .as_deref()
+        .is_some_and(|a| a.eq_ignore_ascii_case("dedicated"));
+    let architecture = if dedicated { "dedicated" } else { "pooled" };
 
-    // Conservative public assumptions. Tune from invoices, but keep the model honest and
-    // easy to inspect: free servers sleep, paid servers stay warm, shared control plane is
-    // amortized, and storage/backup costs scale with all communities.
-    let control_plane = 12.0;
-    let relay = 5.0;
-    let paid_instance = 3.80;
-    let free_instance_effective = 0.65 * free_active_ratio;
-    let storage_backup = 0.18;
-    let observability = 0.08;
+    // Honest baseline assumptions: Cloudflare Pages hosts the static client ($0), Stripe
+    // charges 2.9% + $0.30 per $8 paid subscription ($0.532 = 6.65%; ~$0.53/paid), and the
+    // pooled free tier packs ~100 SQLite-per-tenant communities onto one $6.50 shared VM + volume.
+    let control_plane = 6.0;
+    let relay = 2.0;
+    let paid_instance = 3.45; // 1 shared-cpu-1x 512MB VM ($3.30) + 1 GB volume ($0.15)
     let revenue_per_paid = 8.0;
+    let stripe_fees = paid as f64 * (revenue_per_paid * 0.029 + 0.30);
+    let (free_cost, free_note) = if dedicated {
+        let vm_plus_vol = 0.45 + 0.65 * free_active_ratio;
+        (
+            free as f64 * vm_plus_vol,
+            "dedicated Fly 3 GB volume ($0.45/mo) + autostop active compute",
+        )
+    } else {
+        let host_vms = if free == 0 {
+            0.0
+        } else {
+            (free as f64 / 100.0).ceil()
+        };
+        (
+            host_vms * 6.50,
+            "pooled SQLite-per-tenant hosts (~100 free communities per 1 GB VM + volume)",
+        )
+    };
+    let storage_backup = communities as f64 * 0.04;
+    let observability = communities as f64 * 0.02;
 
     let costs = vec![
         CostLine {
             label: "shared control plane",
             monthly_usd: control_plane,
-            note: "single always-on API/gateway machine baseline",
+            note:
+                "single always-on API/gateway machine baseline (Cloudflare Pages static UI is $0)",
         },
         CostLine {
             label: "shared push/status relay",
             monthly_usd: relay,
-            note: "content-free push/status/ops baseline",
+            note: "content-free push relay + Cloudflare Worker cron monitor baseline",
         },
         CostLine {
             label: "paid always-on instances",
             monthly_usd: paid as f64 * paid_instance,
-            note: "per paid hosted community",
+            note: "per paid hosted community (dedicated VM + 1 GB volume)",
         },
         CostLine {
-            label: "free sleeping instances",
-            monthly_usd: free as f64 * free_instance_effective,
-            note: "effective cost after sleep/wake duty cycle",
+            label: "free tier compute + storage",
+            monthly_usd: free_cost,
+            note: free_note,
         },
         CostLine {
-            label: "storage + backups",
-            monthly_usd: communities as f64 * storage_backup,
-            note: "SQLite volume/snapshots/object backup allowance",
+            label: "payment processing (Stripe)",
+            monthly_usd: stripe_fees,
+            note: "2.9% + $0.30 per $8 paid subscription",
+        },
+        CostLine {
+            label: "R2 object storage + backups",
+            monthly_usd: storage_backup,
+            note: "Litestream WAL replicas + R2 media storage allowance",
         },
         CostLine {
             label: "observability + alerts",
-            monthly_usd: communities as f64 * observability,
+            monthly_usd: observability,
             note: "logs, status checks, alerting overhead",
         },
     ];
@@ -184,14 +216,22 @@ pub async fn cost_model(Query(q): Query<CostQuery>) -> Json<CostModel> {
     let revenue = paid as f64 * revenue_per_paid;
 
     Json(CostModel {
+        architecture,
         communities,
         paid,
         free,
         estimated_monthly_usd: round2(total),
         estimated_revenue_usd: round2(revenue),
+        stripe_fees_usd: round2(stripe_fees),
         gross_margin_usd: round2(revenue - total),
-        assumptions: costs.into_iter().map(|mut c| { c.monthly_usd = round2(c.monthly_usd); c }).collect(),
-        note: "Planning model, not an invoice. Replace assumptions with real Fly/Cloudflare/storage bills as usage grows.",
+        assumptions: costs
+            .into_iter()
+            .map(|mut c| {
+                c.monthly_usd = round2(c.monthly_usd);
+                c
+            })
+            .collect(),
+        note: "Planning model, not an invoice. Compare ?architecture=pooled vs ?architecture=dedicated.",
     })
 }
 

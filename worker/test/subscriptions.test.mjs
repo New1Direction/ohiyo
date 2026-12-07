@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { workerServer } from '../src/server.mjs';
 import { NativeConnections } from '../src/subscriptions.mjs';
 
 async function setup(t, enabled = true) {
-  const directory = await mkdtemp(join(tmpdir(), 'kikka-subscriptions-'));
+  const directory = await mkdtemp(join(realpathSync(tmpdir()), 'kikka-subscriptions-'));
   const binary = join(directory, 'official-client-fixture');
   // Deterministic subprocess fixture, not a real provider login or model test.
   await writeFile(binary, `#!/usr/bin/env node
@@ -120,10 +121,10 @@ test('missing official client is unavailable, not a fake connected account', asy
 
 test('expired and cancelled native logins cannot consume a later code', async t => {
   const { directory, binary } = await setup(t);
-  const broker = new NativeConnections({ directory: join(directory, 'expiry'), binary, lifetime: 150 });
+  const broker = new NativeConnections({ directory: join(directory, 'expiry'), binary, lifetime: 600 });
   t.after(() => broker.close());
   const job = await broker.call('alice', 'connect');
-  await new Promise(resolve => setTimeout(resolve, 200));
+  await new Promise(resolve => setTimeout(resolve, 700));
   assert.equal((await broker.call('alice', 'status')).state, 'expired');
   await assert.rejects(broker.call('alice', 'complete', { attempt: job.attempt, code: 'approve#whole-state' }));
   assert.equal((await broker.call('alice', 'disconnect')).state, 'disconnected');

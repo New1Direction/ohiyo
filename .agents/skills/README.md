@@ -37,7 +37,7 @@ building Ohiyo; copy only needed implementation files with their license notices
 
 These skills guide developers and coding agents working on Ohiyo. They are not
 included in Kikka's production prompt or its four-identifier skill router. The
-existing Docker/Railway allowlists exclude the source repositories and these
+existing Docker allowlist excludes the source repositories and these
 five entry points. No app dependencies, hooks, MCP servers or global agent
 configuration are installed by this integration.
 

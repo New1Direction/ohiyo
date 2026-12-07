@@ -351,3 +351,36 @@ async fn message_send_queues_content_free_push_for_offline_recipient() {
     .unwrap();
     assert_eq!(count, 1);
 }
+
+#[tokio::test]
+async fn queue_call_pushes_persists_call_kind_and_dispatches() {
+    let srv = TestServer::start().await;
+    let bob = srv.register("callpushbob", "supersecret123").await;
+    let res = srv
+        .put_json_auth(
+            "/api/v1/push/devices",
+            &bob.token,
+            json!({
+                "platform": "web",
+                "endpoint": "https://fcm.googleapis.com/fcm/send/bob-call",
+                "p256dh": "p256dh-key",
+                "auth": "auth-key",
+                "device_name": "Bob phone"
+            }),
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+
+    server::api::push::queue_call_pushes(&srv.state, std::slice::from_ref(&bob.id)).await;
+
+    let pool = db(&srv).await;
+    let row: (String, String) = sqlx::query_as(
+        "SELECT kind, status FROM push_deliveries WHERE user_id = ? AND kind = 'call'",
+    )
+    .bind(&bob.id)
+    .fetch_one(&pool)
+    .await
+    .expect("call push row inserted");
+    assert_eq!(row.0, "call");
+    assert_eq!(row.1, "queued");
+}

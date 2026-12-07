@@ -542,6 +542,8 @@ pub async fn edit(
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await.map_err(internal)?;
     sqlx::query("INSERT INTO burrow_creation_history(task_id,result) SELECT id,result FROM burrow_tasks WHERE id=? AND user_id=? AND version=? AND state='draft_ready' AND result!='' AND result!=?")
         .bind(&id).bind(&user).bind(body.version).bind(&body.result).execute(&mut *tx).await.map_err(internal)?;
+    sqlx::query("DELETE FROM burrow_creation_history WHERE task_id=? AND id NOT IN (SELECT id FROM burrow_creation_history WHERE task_id=? ORDER BY id DESC LIMIT 30)")
+        .bind(&id).bind(&id).execute(&mut *tx).await.map_err(internal)?;
     let changed = sqlx::query("UPDATE burrow_tasks SET result=?,manual_edited=1,version=version+1,updated_at=? WHERE id=? AND user_id=? AND kind='writing' AND state='draft_ready' AND version=?")
         .bind(&body.result).bind(now_unix()).bind(&id).bind(&user).bind(body.version)
         .execute(&mut *tx).await.map_err(internal)?.rows_affected();
@@ -550,6 +552,59 @@ pub async fn edit(
     }
     tx.commit().await.map_err(internal)?;
     owned(&s, &user, &id).await.map(Json)
+}
+
+/// Delete an inactive Burrow task owned by the caller.
+pub async fn delete_task(
+    State(s): State<AppState>,
+    AuthUser(user, _): AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Error> {
+    let task = owned(&s, &user, &id).await?;
+    if task.travel {
+        return Err((
+            StatusCode::CONFLICT,
+            "Travel tasks retain an immutable booking ledger and cannot be deleted.".into(),
+        ));
+    }
+    if task.state == "working" {
+        return Err((
+            StatusCode::CONFLICT,
+            "Stop the active run before deleting this task.".into(),
+        ));
+    }
+    let active_run: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM burrow_agent_runs WHERE task_id=? AND phase!='finished')",
+    )
+    .bind(&id)
+    .fetch_one(&s.db)
+    .await
+    .map_err(internal)?;
+    if active_run {
+        return Err((
+            StatusCode::CONFLICT,
+            "Wait for the active run to finish before deleting this task.".into(),
+        ));
+    }
+    sqlx::query("DELETE FROM burrow_tasks WHERE id=? AND user_id=?")
+        .bind(&id)
+        .bind(&user)
+        .execute(&s.db)
+        .await
+        .map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove rate-limit window rows older than 24 hours so `burrow_attempts` stays bounded.
+pub async fn sweep_attempts(state: &AppState) {
+    let cutoff = now_unix() - 86_400;
+    if let Err(e) = sqlx::query("DELETE FROM burrow_attempts WHERE started_at < ?")
+        .bind(cutoff)
+        .execute(&state.db)
+        .await
+    {
+        tracing::warn!("burrow_attempts sweep failed: {e}");
+    }
 }
 
 /// Single-process pilot: never repeat an uncertain, potentially charged request on restart.

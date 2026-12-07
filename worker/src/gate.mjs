@@ -121,11 +121,12 @@ export function spendingGate({ db, models, identity, budgetMicros, policy, block
       canonical({ model: model.id, context, ...(route ? { route, role: selectedRole } : {}),
         ...(eligibility ? { endpoint: selectedEndpoint, restrictions: providerRestrictions, eligibility } : {}) }));
     activity(admission?.coding ? 'Working on the repository task…' : 'Reading and comparing the saved information…');
+    const isZdrRoute = free || router || route?.endpoint === 'https://openrouter.ai/api/v1/chat/completions' || route?.zdr === true;
     let response;
     try {
       response = await models.completeSimple(model, context, {
         ...options, maxTokens: selectedPolicy.maxOutputTokens, maxRetries: 0,
-        transport: 'sse', deferred: false, cacheRetention: 'none', timeoutMs: 60000,
+        transport: 'sse', deferred: false, cacheRetention: isZdrRoute ? 'none' : 'short', timeoutMs: 60000,
         ...(subscription ? { ...subscriptionAuth, env: {}, headers: subscriptionAuth.headers ?? {},
           fetch: subscriptionTransport(route, inferenceTransport), onPayload: undefined, onResponse: undefined } : routing ? { apiKey: 'managed-by-burrow', env: {}, headers: {},
           transformHeaders: () => ({}), fetch: routedTransport(route, key, inferenceTransport),

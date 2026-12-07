@@ -1,5 +1,5 @@
 import "./index.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore, type FormEvent } from "react";
 import { api, getApiBase, getFileBase, setServerOrigin } from "./api";
 import { Gateway } from "./gateway";
 import { AuthScreen } from "./components/AuthScreen";
@@ -8,9 +8,8 @@ import { ServerSidebar } from "./components/ServerSidebar";
 import { ChannelSidebar } from "./components/ChannelSidebar";
 import { ChatPane, type ChatActivityNotice } from "./components/ChatPane";
 import { ToastStack } from "./components/ToastStack";
-import { SettingsModal, type Tab } from "./components/settings/SettingsModal";
-import { CommandPalette, type CommandAction } from "./components/CommandPalette";
-import { CallOverlay } from "./components/CallOverlay";
+import type { Tab } from "./components/settings/SettingsModal";
+import type { CommandAction } from "./components/CommandPalette";
 import { IncomingCallCard } from "./components/IncomingCallCard";
 import { callCountsAsUnread, nextRings, type IncomingRing } from "./lib/dmCall";
 import { ringVolume, startRingtone } from "./lib/ringtone";
@@ -19,31 +18,37 @@ import { BootSplash } from "./components/BootSplash";
 import { Onboarding } from "./components/Onboarding";
 import { NoServersYet } from "./components/NoServersYet";
 import { CreateServerModal } from "./components/CreateServerModal";
-import { DiscordImportModal } from "./components/DiscordImportModal";
 import { InviteAccept } from "./components/InviteAccept";
 import { InviteModal } from "./components/InviteModal";
 import { PrivateDmLinkAccept } from "./components/PrivateDmLinkAccept";
 import { PrivateDmLinkModal } from "./components/PrivateDmLinkModal";
-import { InstantServersModal } from "./components/InstantServersModal";
 import { FindPeopleModal } from "./components/FindPeopleModal";
-import { SearchModal, type SearchHit } from "./components/SearchModal";
-import { MembersModal } from "./components/MembersModal";
-import { RolesModal } from "./components/RolesModal";
+import type { SearchHit } from "./components/SearchModal";
 import { RenameSpaceDialog } from "./components/RenameSpaceDialog";
 import { ChannelSettingsModal } from "./components/ChannelSettingsModal";
 import { memberRolesOf, nameColors } from "./lib/roleColors";
-import { EventsModal } from "./components/EventsModal";
 import { EventBanner } from "./components/events/EventBanner";
 import { SavedModal } from "./components/SavedModal";
 import { CategoriesModal } from "./components/CategoriesModal";
 import { ForwardModal } from "./components/ForwardModal";
 import { PERM, can } from "./permissions";
 import { NotificationSettingsDialog, type NotificationSettingsTarget } from "./components/NotificationSettingsDialog";
-import { WebhooksDialog, type WebhookApi } from "./components/WebhooksDialog";
-import { ModerationQueueModal } from "./components/moderation/ModerationQueueModal";
+import type { WebhookApi } from "./components/WebhooksDialog";
 import { SlowmodeDialog } from "./components/moderation/SlowmodeDialog";
 import { InvitesDialog } from "./components/moderation/InvitesDialog";
 import { BansDialog } from "./components/moderation/BansDialog";
+
+const SettingsModal = lazy(() => import("./components/settings/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const CallOverlay = lazy(() => import("./components/CallOverlay").then((m) => ({ default: m.CallOverlay })));
+const DiscordImportModal = lazy(() => import("./components/DiscordImportModal").then((m) => ({ default: m.DiscordImportModal })));
+const InstantServersModal = lazy(() => import("./components/InstantServersModal").then((m) => ({ default: m.InstantServersModal })));
+const SearchModal = lazy(() => import("./components/SearchModal").then((m) => ({ default: m.SearchModal })));
+const MembersModal = lazy(() => import("./components/MembersModal").then((m) => ({ default: m.MembersModal })));
+const RolesModal = lazy(() => import("./components/RolesModal").then((m) => ({ default: m.RolesModal })));
+const EventsModal = lazy(() => import("./components/EventsModal").then((m) => ({ default: m.EventsModal })));
+const WebhooksDialog = lazy(() => import("./components/WebhooksDialog").then((m) => ({ default: m.WebhooksDialog })));
+const ModerationQueueModal = lazy(() => import("./components/moderation/ModerationQueueModal").then((m) => ({ default: m.ModerationQueueModal })));
 import { mentionsMe, notificationTitle } from "./lib/messageNotify";
 import { loadSoundPrefs, playSound, shouldPlaySound } from "./lib/notificationSounds";
 import { fileUrlOn } from "./lib/fileUrl";
@@ -292,7 +297,9 @@ export default function App() {
   function addHome(url: string) {
     const next = upsertHome(homes, { url });
     persistHomes(next);
-    setActiveHomeId(next[0].id);
+    setActiveHomeIdState(next[0].id);
+    saveActiveHomeId(next[0].id);
+    setServerOrigin(next[0].url);
   }
 
   // Persist the token to the active home so sessions survive reloads per server, and
@@ -404,22 +411,24 @@ export default function App() {
   }
   return (
     <>
-      <MainApp
-        key={activeHome.id}
-        token={token}
-        homes={homes}
-        activeHomeId={activeHome.id}
-        onSwitchHome={setActiveHomeId}
-        onAddHome={() => setShowAddHome(true)}
-        onAddHomeUrl={addHome}
-        onLogout={handleLogout}
-        onBackToSignIn={handleBackToSignIn}
-        onSessionUser={rememberHomeUser}
-        onTokenChange={(next) => persistHomes(setHomeToken(loadHomes(), activeHome.id, next))}
-        onAccountDeleted={handleAccountDeleted}
-        pendingLink={pendingLink}
-        onPendingLinkTaken={() => setPendingLink(null)}
-      />
+      <ErrorBoundary label="Ohiyo">
+        <MainApp
+          key={activeHome.id}
+          token={token}
+          homes={homes}
+          activeHomeId={activeHome.id}
+          onSwitchHome={setActiveHomeId}
+          onAddHome={() => setShowAddHome(true)}
+          onAddHomeUrl={addHome}
+          onLogout={handleLogout}
+          onBackToSignIn={handleBackToSignIn}
+          onSessionUser={rememberHomeUser}
+          onTokenChange={(next) => persistHomes(setHomeToken(loadHomes(), activeHome.id, next))}
+          onAccountDeleted={handleAccountDeleted}
+          pendingLink={pendingLink}
+          onPendingLinkTaken={() => setPendingLink(null)}
+        />
+      </ErrorBoundary>
       {addHomeModal}
       {confirmSignOut && (
         <SignOutDialog
@@ -468,7 +477,10 @@ function AddHomeModal({
     const reachable = await isOhiyoHome(input.url);
     setChecking(false);
     if (!reachable) {
-      setError(`Couldn't reach an Ohiyo home at ${new URL(input.url).host}. Check the address and try again.`);
+      const cspHint = !isDesktop() && import.meta.env.PROD
+        ? " Note: the web app's Content Security Policy only connects to the host it was built for — use the desktop app for third-party or local homes."
+        : "";
+      setError(`Couldn't reach an Ohiyo home at ${new URL(input.url).host}. Check the address and try again.${cspHint}`);
       return;
     }
     onAdd(input.url);
@@ -1003,7 +1015,21 @@ function MainApp({
   }).current;
   const mesh = useWebRTC(webrtcCallbacks);
   const sfu = useWebRTCLiveKit(webrtcCallbacks, token);
-  const webrtc = liveKitEnabled ? sfu : mesh;
+  const [activeCallEngine, setActiveCallEngine] = useState<"mesh" | "sfu">("mesh");
+  const webrtc = activeCallEngine === "sfu" && liveKitEnabled ? sfu : mesh;
+
+  // Hybrid media topology: 1:1 DMs stay P2P (zero SFU cost + DTLS-SRTP), while group
+  // DMs and server voice channels use the LiveKit SFU when enabled.
+  function pickCallEngine(channelType?: Channel["channel_type"]): UseWebRTCReturn {
+    const useSfu = liveKitEnabled && (import.meta.env.VITE_LIVEKIT_ALWAYS === "1" || channelType !== "dm");
+    const nextEngine: "mesh" | "sfu" = useSfu ? "sfu" : "mesh";
+    const target = nextEngine === "sfu" ? sfu : mesh;
+    const other = nextEngine === "sfu" ? mesh : sfu;
+    if (other.channelId) other.hangUp();
+    setActiveCallEngine(nextEngine);
+    webrtcRef.current = target;
+    return target;
+  }
   // Push to talk, input sensitivity and the mute/deafen shortcuts, from this device's settings.
   const voiceControls = useVoiceControls(webrtc);
   // Calls in DMs and group chats: the calls ringing for you, and the chat you're calling
@@ -2610,6 +2636,10 @@ function MainApp({
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const check = (attempt: number) => {
+      if (!alive) return;
+      if (document.hidden || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+        return;
+      }
       const checked = latestTokenRef.current;
       api.me(checked).then(
         () => {
@@ -2637,10 +2667,20 @@ function MainApp({
         }
       );
     };
+    const onResume = () => {
+      if (!document.hidden && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        clearTimeout(retry);
+        check(0);
+      }
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("online", onResume);
     check(0);
     return () => {
       alive = false;
       clearTimeout(retry);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("online", onResume);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the status only; onBackToSignIn is a fresh closure each render
   }, [connStatus]);
@@ -3084,6 +3124,20 @@ function MainApp({
     }
   }
 
+  async function createGroupDm(recipientIds: string[], name?: string) {
+    try {
+      const channel = await api.createGroupDm(token, recipientIds, name);
+      setDms((prev) => (prev.find((d) => d.id === channel.id) ? prev : [channel, ...prev]));
+      setSelectedServerId(null);
+      setShowFindPeople(false);
+      void handleSelectChannel(channel);
+      toast("Group chat created", "success");
+    } catch (err) {
+      toast(`Couldn't create group chat: ${err instanceof Error ? err.message : err}`, "error");
+      throw err;
+    }
+  }
+
   async function reportTarget(target_type: "message" | "user" | "server", target_id: string, label: string) {
     const reason = window.prompt(`Why are you reporting this ${label}? For example: harassment, spam or unsafe content.`, "");
     if (!reason?.trim()) return;
@@ -3115,6 +3169,21 @@ function MainApp({
       toast("User blocked", "success");
     } catch (err) {
       toast(`Couldn't block: ${err instanceof Error ? err.message : err}`, "error");
+    }
+  }
+
+  async function unblockUser(userId: string) {
+    try {
+      await api.unblockUser(token, userId);
+      setBlockedUserIds((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
+      toast("User unblocked", "success");
+    } catch (err) {
+      toast(`Couldn't unblock: ${err instanceof Error ? err.message : err}`, "error");
+      throw err;
     }
   }
 
@@ -3165,7 +3234,8 @@ function MainApp({
       return;
     }
     if (webrtc.channelId === channel.id) return;
-    webrtc.joinVoice(channel.id, { video: opts?.video ?? false, muted: opts?.muted ?? false })
+    const engine = pickCallEngine(channel.channel_type);
+    engine.joinVoice(channel.id, { video: opts?.video ?? false, muted: opts?.muted ?? false })
       .then(() => completeActivation("call"))
       .catch((err) =>
         toast(`Couldn't join the call: ${err instanceof Error ? err.message : err}`, "error")
@@ -3182,9 +3252,10 @@ function MainApp({
       return;
     }
     if (webrtc.channelId === channel.id) return;
-    if (webrtc.channelId) webrtc.hangUp();
+    const engine = pickCallEngine(channel.channel_type);
+    if (engine.channelId) engine.hangUp();
     try {
-      await webrtc.joinVoice(channel.id, { video, muted: false });
+      await engine.joinVoice(channel.id, { video, muted: false });
     } catch (err) {
       toast(`Couldn't start the call: ${err instanceof Error ? err.message : err}`, "error");
       return;
@@ -3209,8 +3280,9 @@ function MainApp({
     const chat = dms.find((d) => d.id === ring.channelId);
     if (chat && selectedChannelRef.current?.id !== chat.id) void handleSelectChannel(chat);
     if (webrtc.channelId === ring.channelId) return;
-    if (webrtc.channelId) webrtc.hangUp();
-    webrtc.joinVoice(ring.channelId, { video, muted: false })
+    const engine = pickCallEngine(chat?.channel_type);
+    if (engine.channelId) engine.hangUp();
+    engine.joinVoice(ring.channelId, { video, muted: false })
       .then(() => completeActivation("call"))
       .catch((err) => toast(`Couldn't join the call: ${err instanceof Error ? err.message : err}`, "error"));
   }
@@ -3840,14 +3912,18 @@ function MainApp({
       {/* Voice / video / screen-share call overlay. A WebRTC throw degrades to a
           small fallback instead of white-screening the whole app. */}
       <ErrorBoundary label="Voice call" onReset={() => webrtc.hangUp()}>
-        <CallOverlay
-          webrtc={webrtc}
-          currentUser={currentUser}
-          channelName={voiceChannel?.name ?? chatCallName(webrtc.channelId) ?? "Voice"}
-          callKind={voiceChannel ? "voice" : chatCallKind(webrtc.channelId) ?? "voice"}
-          pushToTalk={voiceControls.pushToTalk}
-          ringing={outgoingCall !== null && outgoingCall === webrtc.channelId}
-        />
+        {webrtc.callState !== "idle" && (
+          <Suspense fallback={null}>
+            <CallOverlay
+              webrtc={webrtc}
+              currentUser={currentUser}
+              channelName={voiceChannel?.name ?? chatCallName(webrtc.channelId) ?? "Voice"}
+              callKind={voiceChannel ? "voice" : chatCallKind(webrtc.channelId) ?? "voice"}
+              pushToTalk={voiceControls.pushToTalk}
+              ringing={outgoingCall !== null && outgoingCall === webrtc.channelId}
+            />
+          </Suspense>
+        )}
       </ErrorBoundary>
 
       {/* Calls ringing for you in DMs and group chats. */}
@@ -3905,13 +3981,16 @@ function MainApp({
 
       {/* Command palette — Ctrl+K or kikkacord:open-search */}
       {showCommandPalette && (
-        <CommandPalette
-          servers={servers}
-          dms={dms}
-          actions={commandActions}
-          onSelectChannel={handleSelectChannel}
-          onClose={() => setShowCommandPalette(false)}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            servers={servers}
+            dms={dms}
+            dmPeers={dmUsers}
+            actions={commandActions}
+            onSelectChannel={handleSelectChannel}
+            onClose={() => setShowCommandPalette(false)}
+          />
+        </Suspense>
       )}
 
       {/* Create-a-server modal — replaces the old window.prompt */}
@@ -3925,43 +4004,49 @@ function MainApp({
 
       {/* Instant Servers — managed/self-host lifecycle control plane. */}
       {showInstantServers && (
-        <InstantServersModal
-          token={token}
-          onAddHome={(url) => {
-            onAddHomeUrl(url);
-            setShowInstantServers(false);
-          }}
-          onToast={toast}
-          onClose={() => setShowInstantServers(false)}
-        />
+        <Suspense fallback={null}>
+          <InstantServersModal
+            token={token}
+            onAddHome={(url) => {
+              onAddHomeUrl(url);
+              setShowInstantServers(false);
+            }}
+            onToast={toast}
+            onClose={() => setShowInstantServers(false)}
+          />
+        </Suspense>
       )}
 
       {/* Local/admin Discord import from a Discrawl SQLite archive. */}
       {showDiscordImport && (
-        <DiscordImportModal
-          token={token}
-          onImported={(server) => {
-            enterServer(server);
-            toast(`Imported ${server.name} from Discord.`, "success");
-          }}
-          onClose={() => setShowDiscordImport(false)}
-        />
+        <Suspense fallback={null}>
+          <DiscordImportModal
+            token={token}
+            onImported={(server) => {
+              enterServer(server);
+              toast(`Imported ${server.name} from Discord.`, "success");
+            }}
+            onClose={() => setShowDiscordImport(false)}
+          />
+        </Suspense>
       )}
 
       {/* Invite-people modal — generates a shareable link for the open server */}
       {showWebhooks && selectedServer && (
-        <WebhooksDialog
-          spaceName={selectedServer.name}
-          channels={selectedServer.channels
-            .filter((c) => c.channel_type === "text" && !c.parent_id)
-            .sort((a, b) => a.position - b.position)
-            .map((c) => ({ id: c.id, name: c.name }))}
-          webhookApi={webhookApi}
-          urlFor={(w) => `${getApiBase()}/webhooks/${w.id}/${w.token}`}
-          fileUrl={(stored) => fileUrlOn(getFileBase(), stored)}
-          onCopy={(text) => navigator.clipboard.writeText(text)}
-          onClose={() => setShowWebhooks(false)}
-        />
+        <Suspense fallback={null}>
+          <WebhooksDialog
+            spaceName={selectedServer.name}
+            channels={selectedServer.channels
+              .filter((c) => c.channel_type === "text" && !c.parent_id)
+              .sort((a, b) => a.position - b.position)
+              .map((c) => ({ id: c.id, name: c.name }))}
+            webhookApi={webhookApi}
+            urlFor={(w) => `${getApiBase()}/webhooks/${w.id}/${w.token}`}
+            fileUrl={(stored) => fileUrlOn(getFileBase(), stored)}
+            onCopy={(text) => navigator.clipboard.writeText(text)}
+            onClose={() => setShowWebhooks(false)}
+          />
+        </Suspense>
       )}
       {notifTarget && (
         <NotificationSettingsDialog
@@ -3997,66 +4082,73 @@ function MainApp({
         />
       )}
 
-      {/* Find-people modal — search users and start a DM */}
+      {/* Find-people modal — search users and start a DM or group chat */}
       {showFindPeople && (
         <FindPeopleModal
           token={token}
           onOpenDm={openDmWith}
+          onCreateGroupDm={createGroupDm}
           onClose={() => setShowFindPeople(false)}
         />
       )}
 
       {/* Message search across the current server */}
       {showSearch && selectedServer && (
-        <SearchModal
-          channels={selectedServer.channels}
-          members={selectedServer.members}
-          search={(q, page) => api.searchMessages(token, selectedServer.id, q, page)}
-          assetUrl={(stored) => fileUrlOn(getFileBase(), stored)}
-          onJumpToMessage={(hit) => void jumpToMessage(hit)}
-          onClose={() => setShowSearch(false)}
-        />
+        <Suspense fallback={null}>
+          <SearchModal
+            channels={selectedServer.channels}
+            members={selectedServer.members}
+            search={(q, page) => api.searchMessages(token, selectedServer.id, q, page)}
+            assetUrl={(stored) => fileUrlOn(getFileBase(), stored)}
+            onJumpToMessage={(hit) => void jumpToMessage(hit)}
+            onClose={() => setShowSearch(false)}
+          />
+        </Suspense>
       )}
 
       {/* Members list + moderation (gated by permissions) */}
       {showMembers && selectedServer && (
-        <MembersModal
-          members={selectedServer.members}
-          ownerId={selectedServer.owner_id}
-          currentUserId={currentUser.id}
-          onlineUsers={onlineUsers}
-          idleUsers={idleUsers}
-          activities={activities}
-          voiceMembers={voiceMembers}
-          onJoinVoice={joinVoiceById}
-          onOpenDm={openDmWith}
-          canKick={can(myPerms, PERM.KICK_MEMBERS)}
-          canBan={can(myPerms, PERM.BAN_MEMBERS)}
-          canTimeout={canTimeoutMembers}
-          timeouts={memberTimeouts}
-          moderatable={moderatable}
-          onTimeout={handleTimeout}
-          onRemoveTimeout={handleRemoveTimeout}
-          canManageRoles={can(myPerms, PERM.MANAGE_ROLES)}
-          onManageRoles={() => { setShowMembers(false); setShowRoles(true); }}
-          space={selectedServer}
-          onKick={handleKick}
-          onBan={handleBan}
-          onClose={() => setShowMembers(false)}
-        />
+        <Suspense fallback={null}>
+          <MembersModal
+            members={selectedServer.members}
+            ownerId={selectedServer.owner_id}
+            currentUserId={currentUser.id}
+            onlineUsers={onlineUsers}
+            idleUsers={idleUsers}
+            activities={activities}
+            voiceMembers={voiceMembers}
+            onJoinVoice={joinVoiceById}
+            onOpenDm={openDmWith}
+            canKick={can(myPerms, PERM.KICK_MEMBERS)}
+            canBan={can(myPerms, PERM.BAN_MEMBERS)}
+            canTimeout={canTimeoutMembers}
+            timeouts={memberTimeouts}
+            moderatable={moderatable}
+            onTimeout={handleTimeout}
+            onRemoveTimeout={handleRemoveTimeout}
+            canManageRoles={can(myPerms, PERM.MANAGE_ROLES)}
+            onManageRoles={() => { setShowMembers(false); setShowRoles(true); }}
+            space={selectedServer}
+            onKick={handleKick}
+            onBan={handleBan}
+            onClose={() => setShowMembers(false)}
+          />
+        </Suspense>
       )}
 
       {/* Roles & permissions manager */}
       {showRoles && selectedServer && (
-        <RolesModal
-          token={token}
-          serverId={selectedServer.id}
-          members={selectedServer.members}
-          ownerId={selectedServer.owner_id}
-          currentUserId={currentUser.id}
-          myPermissions={myPerms}
-          onClose={() => setShowRoles(false)}
-        />
+        <Suspense fallback={null}>
+          <RolesModal
+            token={token}
+            serverId={selectedServer.id}
+            members={selectedServer.members}
+            ownerId={selectedServer.owner_id}
+            currentUserId={currentUser.id}
+            myPermissions={myPerms}
+            onClose={() => setShowRoles(false)}
+          />
+        </Suspense>
       )}
 
       {showRenameSpace && selectedServer && (
@@ -4085,22 +4177,24 @@ function MainApp({
 
       {/* Scheduled events */}
       {showEvents && selectedServer && (
-        <EventsModal
-          key={`${selectedServer.id}:${eventToOpen ?? ""}`}
-          token={token}
-          serverId={selectedServer.id}
-          serverName={selectedServer.name}
-          currentUserId={currentUser.id}
-          channels={selectedServer.channels ?? []}
-          canManageServer={can(myPerms, PERM.MANAGE_SERVER)}
-          refreshKey={eventsRefresh}
-          initialEventId={eventToOpen}
-          onJoinVoice={joinVoiceById}
-          onClose={() => {
-            setShowEvents(false);
-            setEventToOpen(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <EventsModal
+            key={`${selectedServer.id}:${eventToOpen ?? ""}`}
+            token={token}
+            serverId={selectedServer.id}
+            serverName={selectedServer.name}
+            currentUserId={currentUser.id}
+            channels={selectedServer.channels ?? []}
+            canManageServer={can(myPerms, PERM.MANAGE_SERVER)}
+            refreshKey={eventsRefresh}
+            initialEventId={eventToOpen}
+            onJoinVoice={joinVoiceById}
+            onClose={() => {
+              setShowEvents(false);
+              setEventToOpen(null);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Saved messages */}
@@ -4125,13 +4219,15 @@ function MainApp({
 
       {/* Moderation queue + audit log */}
       {showModQueue && selectedServer && (
-        <ModerationQueueModal
-          token={token}
-          serverId={selectedServer.id}
-          channelName={(id) => selectedServer.channels.find((c) => c.id === id)?.name}
-          onToast={toast}
-          onClose={() => setShowModQueue(false)}
-        />
+        <Suspense fallback={null}>
+          <ModerationQueueModal
+            token={token}
+            serverId={selectedServer.id}
+            channelName={(id) => selectedServer.channels.find((c) => c.id === id)?.name}
+            onToast={toast}
+            onClose={() => setShowModQueue(false)}
+          />
+        </Suspense>
       )}
 
       {/* A channel's slowmode */}
@@ -4185,23 +4281,27 @@ function MainApp({
 
       {/* Settings modal */}
       {showSettings && (
-        <SettingsModal
-          currentUser={currentUser}
-          pluginManager={pluginManagerRef.current}
-          token={token}
-          servers={servers}
-          dms={dms}
-          initialTab={settingsTab}
-          voiceActive={webrtc.callState !== "idle"}
-          privacyPrefs={privacyPrefs}
-          onPrivacyPrefsChange={updatePrivacyPrefs}
-          onClose={() => { setShowSettings(false); setSettingsTab("appearance"); }}
-          onToast={toast}
-          onCurrentUserUpdate={handleCurrentUserUpdate}
-          onSignOutEverywhere={signOutEverywhere}
-          onTokenChange={onTokenChange}
-          onAccountDeleted={currentUser ? () => onAccountDeleted(currentUser.id) : undefined}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            currentUser={currentUser}
+            pluginManager={pluginManagerRef.current}
+            token={token}
+            servers={servers}
+            dms={dms}
+            initialTab={settingsTab}
+            voiceActive={webrtc.callState !== "idle"}
+            privacyPrefs={privacyPrefs}
+            onPrivacyPrefsChange={updatePrivacyPrefs}
+            blockedIds={blockedUserIds}
+            onUnblockUser={unblockUser}
+            onClose={() => { setShowSettings(false); setSettingsTab("appearance"); }}
+            onToast={toast}
+            onCurrentUserUpdate={handleCurrentUserUpdate}
+            onSignOutEverywhere={signOutEverywhere}
+            onTokenChange={onTokenChange}
+            onAccountDeleted={currentUser ? () => onAccountDeleted(currentUser.id) : undefined}
+          />
+        </Suspense>
       )}
     </div>
   );

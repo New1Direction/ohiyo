@@ -5,11 +5,12 @@ HTML can link CSS directly or leave it in Vite's JS dependency map. Only files
 under /assets/ are eligible, including redirect targets; never follow remote URLs.
 Uses only Python's standard library (also available on the reliability runner).
 """
+import gzip
 import re
 import sys
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 def main():
@@ -65,13 +66,16 @@ def main():
             raise ValueError("app asset graph exceeds 512 files")
         seen.add(url)
         try:
-            with opener.open(url, timeout=20) as response:
+            req = Request(url, headers={"Accept-Encoding": "gzip"})
+            with opener.open(req, timeout=20) as response:
                 mime = response.headers.get_content_type()
                 extension = urlsplit(url).path.rsplit(".", 1)[1]
                 allowed = {"text/css"} if extension == "css" else {"application/javascript", "text/javascript", "application/x-javascript"}
                 if mime not in allowed:
                     raise ValueError(f"expected {extension}, got {mime} (possible HTML fallback)")
                 body = response.read(20 * 1024 * 1024 + 1)
+                if response.headers.get("Content-Encoding", "").lower() == "gzip":
+                    body = gzip.decompress(body)
                 if not body or len(body) > 20 * 1024 * 1024:
                     raise ValueError("empty or oversized asset")
         except Exception as error:

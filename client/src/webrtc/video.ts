@@ -15,7 +15,7 @@ export function rtcConfig(iceServers: RTCIceServer[]): RTCConfiguration {
     iceServers,
     bundlePolicy: "max-bundle", // one transport for all m-lines → fewer ports, faster setup
     rtcpMuxPolicy: "require",
-    iceCandidatePoolSize: 4, // pre-gather → lower offer latency
+    iceCandidatePoolSize: 1, // avoid excessive speculative TURN allocations
     iceTransportPolicy: "all", // keep P2P available; TURN is fallback only
   };
 }
