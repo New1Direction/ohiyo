@@ -140,7 +140,7 @@ pub async fn preview_from_pool(
     })
 }
 
-async fn count_i64(db: &SqlitePool, sql: &str, guild_id: &str) -> Result<i64> {
+async fn count_i64(db: &SqlitePool, sql: &'static str, guild_id: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(sql).bind(guild_id).fetch_one(db).await?)
 }
 

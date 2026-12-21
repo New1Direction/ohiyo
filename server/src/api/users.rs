@@ -519,7 +519,7 @@ pub async fn open_group_dm(
         .join(",");
     let existing_sql =
         format!("SELECT COUNT(*) FROM users WHERE id IN ({placeholders}) AND is_bot = 0");
-    let mut existing_q = sqlx::query_scalar::<_, i64>(&existing_sql);
+    let mut existing_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(existing_sql));
     for uid in &members {
         existing_q = existing_q.bind(uid);
     }

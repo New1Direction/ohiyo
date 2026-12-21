@@ -319,12 +319,12 @@ async fn dead_man_wipe_deletes_messages_first_then_releases_files_in_small_batch
         .await
         .unwrap();
     }
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER fail_late_release BEFORE DELETE ON files
          WHEN (SELECT COUNT(*) FROM files WHERE uploader_id = '{}') <= 20
          BEGIN SELECT RAISE(ABORT, 'simulated release failure'); END",
         w.alice.id
-    ))
+    )))
     .execute(&w.db)
     .await
     .unwrap();
