@@ -486,7 +486,7 @@ account connectors in ImOrb.
 
 Source review found that [Pi sessions](https://github.com/earendil-works/pi/blob/fdce48eb404ec014adaf2ac10a3a53bc6b1740c2/packages/coding-agent/docs/sdk.md)
 persist conversation history, not exactly-once execution. Its independent durable
-harness is not layered on top of ImOrb. [ImOrb's current CLI](https://github.com/New1Direction/ImOrb/blob/15762f1c0e8d29504ed18fff390be60b6b60ded2/src/main.rs)
+harness is not layered on top of ImOrb. ImOrb's CLI (at commit `15762f1`; that repository has since been removed)
 has local start/status/watch/control operations, not an authenticated tenant API.
 Run creation has no native idempotency key; `root_goal_id` is correlation only.
 The bridge therefore never repeats an uncertain start, even if that means asking
