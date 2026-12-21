@@ -145,7 +145,7 @@ async fn assert_export_allowed(
 async fn snapshot_sqlite(state: &AppState, dest: &Path) -> Result<(), (StatusCode, String)> {
     let dest_str = dest.to_string_lossy();
     let sql = format!("VACUUM main INTO '{}'", sql_quote(&dest_str));
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(&state.db)
         .await
         .map_err(crate::api::error::internal)?;

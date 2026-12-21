@@ -97,7 +97,7 @@ async fn remind(state: &AppState, now: i64, phase: Phase) -> Result<(), sqlx::Er
           ORDER BY e.starts_at
           LIMIT ?"
     );
-    let due: Vec<Due> = sqlx::query_as(&sql)
+    let due: Vec<Due> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(from)
         .bind(to)
         .bind(BATCH)

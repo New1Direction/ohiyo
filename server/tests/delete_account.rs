@@ -84,7 +84,7 @@ async fn upload(srv: &TestServer, who: &AuthOk, bytes: &[u8]) -> String {
         .to_owned()
 }
 
-async fn count(db: &sqlx::SqlitePool, sql: &str, arg: &str) -> i64 {
+async fn count(db: &sqlx::SqlitePool, sql: impl sqlx::SqlSafeStr, arg: &str) -> i64 {
     sqlx::query_scalar(sql)
         .bind(arg)
         .fetch_one(db)
@@ -309,7 +309,11 @@ async fn deleting_an_account_removes_it_and_hands_on_what_others_still_use() {
     // Keys and backup are gone; nobody can start a session with her.
     for table in ["signal_identity", "signal_one_time_prekeys", "key_backups"] {
         let sql = format!("SELECT COUNT(*) FROM {table} WHERE user_id = ?");
-        assert_eq!(count(&db, &sql, &ann.id).await, 0, "{table}");
+        assert_eq!(
+            count(&db, sqlx::AssertSqlSafe(sql), &ann.id).await,
+            0,
+            "{table}"
+        );
     }
 
     // The username is free again (a new account, with a new id).

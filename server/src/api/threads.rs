@@ -92,9 +92,9 @@ pub async fn thread_summary(
     state: &AppState,
     thread_id: &str,
 ) -> Result<Option<ThreadSummary>, sqlx::Error> {
-    let row: Option<ThreadRow> = sqlx::query_as(&format!(
+    let row: Option<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SUMMARY_COLUMNS} FROM channels c WHERE c.id = ? AND c.parent_id IS NOT NULL"
-    ))
+    )))
     .bind(thread_id)
     .fetch_optional(&state.db)
     .await?;
@@ -307,10 +307,10 @@ async fn summary_for(
     thread_id: &str,
     reader: &str,
 ) -> Result<Option<ThreadSummary>, sqlx::Error> {
-    let row: Option<ThreadRow> = sqlx::query_as(&format!(
+    let row: Option<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SUMMARY_COLUMNS}, {FOLLOWING_COLUMN}
          FROM channels c WHERE c.id = ? AND c.parent_id IS NOT NULL"
-    ))
+    )))
     .bind(reader)
     .bind(thread_id)
     .fetch_optional(&state.db)
@@ -324,11 +324,11 @@ pub async fn followed_by(
     state: &AppState,
     user_id: &str,
 ) -> Result<Vec<ThreadSummary>, sqlx::Error> {
-    let rows: Vec<ThreadRow> = sqlx::query_as(&format!(
+    let rows: Vec<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SUMMARY_COLUMNS}, 1 AS following
          FROM channels c JOIN thread_follows tf ON tf.thread_id = c.id
          WHERE tf.user_id = ? AND c.parent_id IS NOT NULL"
-    ))
+    )))
     .bind(user_id)
     .fetch_all(&state.db)
     .await?;
@@ -593,7 +593,7 @@ pub async fn list_threads(
     if !crate::api::messages::user_can_access(&state, &channel_id, &auth.0).await {
         return Err((StatusCode::FORBIDDEN, "no access to this channel".into()));
     }
-    let rows: Vec<ThreadRow> = sqlx::query_as(&format!(
+    let rows: Vec<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {SUMMARY_COLUMNS}, {FOLLOWING_COLUMN} FROM channels c
          WHERE c.parent_id = ?
          ORDER BY COALESCE(
@@ -603,7 +603,7 @@ pub async fn list_threads(
                   c.created_at DESC,
                   c.id
          LIMIT ?"
-    ))
+    )))
     .bind(&auth.0)
     .bind(&channel_id)
     .bind(LIST_LIMIT)

@@ -223,11 +223,13 @@ async fn manageable_channel(
 }
 
 async fn load(state: &AppState, id: &str) -> Result<Option<Webhook>, ApiError> {
-    sqlx::query_as(&format!("SELECT {WEBHOOK_COLUMNS} WHERE w.id = ?"))
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(crate::api::error::internal)
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {WEBHOOK_COLUMNS} WHERE w.id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::api::error::internal)
 }
 
 /// A webhook the caller may change: 404 when there is none or its channel is hidden from
@@ -347,9 +349,9 @@ pub async fn list_webhooks(
     Path(channel_id): Path<String>,
 ) -> Result<Json<Vec<Webhook>>, ApiError> {
     manageable_channel(&state, &channel_id, &auth.0).await?;
-    let hooks: Vec<Webhook> = sqlx::query_as(&format!(
+    let hooks: Vec<Webhook> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {WEBHOOK_COLUMNS} WHERE w.channel_id = ? ORDER BY w.created_at, w.id"
-    ))
+    )))
     .bind(&channel_id)
     .fetch_all(&state.db)
     .await

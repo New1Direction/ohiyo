@@ -106,9 +106,7 @@ async fn bans_reports_and_the_log_survive_the_upgrade() {
                 .cloned()
                 .collect(),
         ),
-        ignore_missing: false,
-        locking: true,
-        no_tx: false,
+        ..sqlx::migrate::Migrator::DEFAULT
     };
     before.run(&pool).await.unwrap();
 
