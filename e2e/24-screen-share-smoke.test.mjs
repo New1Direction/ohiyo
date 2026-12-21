@@ -131,10 +131,11 @@ try {
   await pageA.waitForSelector("text=Video room", { timeout: 12000 });
   await pageA.waitForSelector("text=sharing", { timeout: 12000 });
   const constraints = await pageA.evaluate(() => window.__lastDisplayMediaConstraints);
-  if (!constraints?.video || constraints.video.width?.ideal < 3840 || constraints.video.height?.ideal < 2160) {
-    throw new Error(`default screen-share constraints were not sharp/native: ${JSON.stringify(constraints)}`);
+  // Balanced is the everyday default; Sharp (4K) stays one click away in the picker.
+  if (constraints?.video?.width?.ideal !== 1920 || constraints.video.height?.ideal !== 1080 || constraints.video.frameRate?.ideal !== 30) {
+    throw new Error(`default screen-share constraints were not balanced 1080p30: ${JSON.stringify(constraints)}`);
   }
-  log("A starts default sharp/native screen share ✓");
+  log("A starts default balanced 1080p screen share ✓");
 
   await joinInvite(pageB, invite, B, "Ben");
   await joinVoice(pageB);
@@ -152,7 +153,7 @@ try {
   await pageB.waitForSelector('.kc-call-kicker:has-text("Voice room")', { timeout: 12000 });
   log("stop sharing returns both users to voice room ✓");
 
-  console.log("\n✅ SCREEN SHARE SMOKE PASSED (sharp default · live share · late join · stop share)");
+  console.log("\n✅ SCREEN SHARE SMOKE PASSED (balanced default · live share · late join · stop share)");
 } catch (err) {
   failed = true;
   console.error("\n❌ SCREEN SHARE SMOKE FAILED:", err?.message ?? err);
