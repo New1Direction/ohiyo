@@ -23,7 +23,7 @@ fn ise<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
 }
 
 /// Most Signal devices one user may register.
-const MAX_DEVICES_PER_USER: i64 = 10;
+pub(crate) const MAX_DEVICES_PER_USER: i64 = 10;
 /// One-time prekeys one device may hold. Each start of an encrypted session takes one,
 /// and clients top up a few at a time; without a bound, publishing new ids in a loop
 /// fills the disk.

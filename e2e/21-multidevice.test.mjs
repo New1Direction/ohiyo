@@ -1,9 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { currentToken, launchBrowser, register, log, uniq, PASS, ORIGIN, openDm } from "./harness.mjs";
 
 // Multi-device E2E: B signs in on a SECOND device (fresh context = new Signal identity
 // + device id). A message A sends afterwards fans out to BOTH of B's devices, and both
-// decrypt it. (The 2nd device doesn't get pre-join history — same as Signal.)
+// decrypt it. (The 2nd device doesn't get pre-join history — same as Signal.) A long
+// message and a photo have to fit too: the envelope holds a copy for every device.
 const API = process.env.E2E_API || "http://localhost:3000/api/v1";
+const PHOTO = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
 const u = uniq();
 const A = `ma_${u}`,
   B = `mb_${u}`;
@@ -113,6 +116,23 @@ try {
   const b2ok = await seen(pageB2, "B2");
   if (!b1ok || !b2ok) throw new Error(`multi-device decrypt failed (B1=${b1ok}, B2=${b2ok})`);
   log("BOTH of B's devices decrypted the new message (multi-device fan-out) ✓");
+
+  // ── The longest message Ohiyo allows, then a photo: both devices get them ──
+  const ending = `the end ${u}`;
+  await composer.fill("a long story ".repeat(400).slice(0, 4000 - ending.length) + ending);
+  await composer.press("Enter");
+  for (const [page, label] of [[pageB1, "B1"], [pageB2, "B2"]]) {
+    await page.waitForSelector(`text=${ending}`, { timeout: 10000 });
+    log(`${label} decrypted a 4000-character message ✓`);
+  }
+  await pageA.setInputFiles('input[aria-label="Attach files"]', PHOTO);
+  await pageA.waitForSelector(".kc-composer-files", { timeout: 10000 }); // it has uploaded
+  await composer.press("Enter");
+  for (const [page, label] of [[pageB1, "B1"], [pageB2, "B2"]]) {
+    await page.waitForSelector('img[src^="blob:"]', { timeout: 10000 });
+    log(`${label} decrypted a photo ✓`);
+  }
+  if (await pageA.locator("text=Couldn't send").count()) throw new Error("A has a message that couldn't be sent");
 
   console.log(
     "\n✅ MULTI-DEVICE E2E PASSED (2nd device of the same account receives & decrypts forward-secret messages)"

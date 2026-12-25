@@ -92,6 +92,36 @@ impl RateLimiter {
         self.check_at(KeyMap::User, key, max, window, Instant::now())
     }
 
+    /// Like [`RateLimiter::check`], for an attempt that counts as `cost` of the `max`.
+    /// Refused, recording nothing, unless all of it fits.
+    pub fn check_cost(&self, key: &str, cost: usize, max: usize, window: Duration) -> bool {
+        self.check_cost_at(key, cost, max, window, Instant::now())
+    }
+
+    fn check_cost_at(
+        &self,
+        key: &str,
+        cost: usize,
+        max: usize,
+        window: Duration,
+        now: Instant,
+    ) -> bool {
+        let key = truncate_key(key);
+        let mut inner = self.user.lock().unwrap_or_else(|e| e.into_inner());
+
+        if inner.keys.len() > self.sweep_above {
+            inner.sweep_expired(now);
+        }
+        // Room for `cost` more: the key is spent once it has used all but that much.
+        if inner.spent(key, (max + 1).saturating_sub(cost), window, now) {
+            return false;
+        }
+        for _ in 0..cost {
+            inner.record(key, window, now, self.max_keys);
+        }
+        true
+    }
+
     /// Like [`RateLimiter::check`], for a key derived from a client address or a
     /// caller-supplied string (a username, say).
     pub fn check_unauth(&self, key: &str, max: usize, window: Duration) -> bool {
@@ -308,6 +338,19 @@ mod tests {
                 "and the new key is tracked and limited"
             );
         }
+    }
+
+    #[test]
+    fn a_costly_attempt_is_all_or_nothing_and_its_cost_comes_back_after_the_window() {
+        let limiter = without_sweeps(4);
+        let t0 = Instant::now();
+        let spend = |cost, at| limiter.check_cost_at("key", cost, 10, SECOND, at);
+        assert!(!spend(11, t0), "more than the whole budget never fits");
+        assert!(spend(7, t0));
+        assert!(!spend(4, t0), "only 3 left");
+        assert!(spend(3, t0), "and the refusal didn't use any of them");
+        assert!(!spend(1, t0));
+        assert!(spend(10, t0 + 2 * SECOND));
     }
 
     #[test]

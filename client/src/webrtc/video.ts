@@ -42,12 +42,14 @@ export async function applyVideoProfile(
   await sender.setParameters(params).catch((e) => console.warn("[webrtc] setParameters", e));
 }
 
-/** Music-grade capture: default `audio:true` enables AGC/NS/EC which destroy music. */
-export const MUSIC_AUDIO: MediaTrackConstraints = {
-  echoCancellation: false,
-  noiseSuppression: false,
-  autoGainControl: false,
-  // Prefer music-grade capture, but do not reject ordinary mono laptop/headset mics.
-  channelCount: { ideal: 2 },
+/** How a call opens the microphone. Without echo cancellation, anyone on speakers sends
+ *  everyone else's voices straight back to them. Matches what LiveKit calls ask for by
+ *  default, and what the mic test in Settings uses. */
+export const VOICE_AUDIO: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  // Calls send mono speech (see webrtc/sdp.ts).
+  channelCount: { ideal: 1 },
   sampleRate: { ideal: 48000 },
 };
