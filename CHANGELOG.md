@@ -63,6 +63,12 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
   someone replies.
 
 ### Fixed
+- **Long messages and photos send in encrypted chats.** An encrypted DM carries a copy for every
+  device you and your friend use, and all the copies together had to fit in 4,000 characters.
+  With one phone and one computer in the mix, a photo or a few sentences failed with "message
+  too long", and Retry couldn't help. Now a message can be 4,000 characters however many
+  devices it goes to, in encrypted DMs and group chats. The fix is in the server, so update
+  your home to get it.
 - **The GIF picker works again.** It searched Tenor from the browser, and Google shut Tenor's
   API down on 30 June 2026. GIF search now goes through your home's server to KLIPY
   (`KLIPY_API_KEY`), so your searches don't carry your IP address to it; a home without a key

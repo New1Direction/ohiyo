@@ -308,7 +308,8 @@ fn spawn_index(
     });
 }
 
-/// Most bytes of text a message may carry (a poll's question is its message text).
+/// Most bytes of text a message may carry (a poll's question is its message text). An
+/// encrypted message is stored as a longer envelope: see `api::sealed_size`.
 pub const MAX_MESSAGE_BYTES: usize = 4000;
 
 /// Most attachments one message may carry. Deleting a message re-counts the references
@@ -400,18 +401,20 @@ async fn send_checked(
             "you're sending messages too fast".into(),
         ));
     }
-    if body.content.len() > MAX_MESSAGE_BYTES {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "message too long (max 4000 chars)".into(),
-        ));
-    }
     if body.attachment_ids.len() > MAX_ATTACHMENTS_PER_MESSAGE {
         return Err((
             StatusCode::BAD_REQUEST,
             format!("too many attachments (max {MAX_ATTACHMENTS_PER_MESSAGE} per message)"),
         ));
     }
+    crate::api::sealed_size::ensure_fits(
+        &state,
+        &channel_id,
+        &auth.0,
+        &body.content,
+        body.attachment_ids.len(),
+    )
+    .await?;
     if body.content.trim().is_empty() && body.attachment_ids.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -760,12 +763,6 @@ pub async fn edit_message(
     if content.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "content required".into()));
     }
-    if content.len() > 4000 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "message too long (max 4000 chars)".into(),
-        ));
-    }
 
     let msg: Option<Message> =
         sqlx::query_as("SELECT * FROM messages WHERE id = ? AND channel_id = ?")
@@ -782,6 +779,11 @@ pub async fn edit_message(
     if msg.author_id != auth.0 {
         return Err((StatusCode::FORBIDDEN, "not your message".into()));
     }
+    let attachments = parse_attachments(&msg.attachments)
+        .and_then(|files| files.as_array().map(Vec::len))
+        .unwrap_or(0);
+    crate::api::sealed_size::ensure_fits(&state, &channel_id, &auth.0, &content, attachments)
+        .await?;
 
     let now = now_unix();
     // Clear any stale embeds synchronously; the async refresh re-adds them for the new content.

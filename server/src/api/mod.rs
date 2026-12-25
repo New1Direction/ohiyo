@@ -34,6 +34,7 @@ pub mod read_state;
 pub mod reliability;
 pub mod roles;
 pub mod saved;
+pub mod sealed_size;
 pub mod search;
 pub mod search_query;
 pub mod server_pack;
