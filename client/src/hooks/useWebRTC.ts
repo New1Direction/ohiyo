@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PublicUser } from "../api";
 import type { VoicePeer } from "../gateway";
-import { rtcConfig, applyVideoProfile, CAMERA_720P, MUSIC_AUDIO } from "../webrtc/video";
+import { rtcConfig, applyVideoProfile, CAMERA_720P, VOICE_AUDIO } from "../webrtc/video";
 import { tuneOpusSdp, raiseAudioBitrate } from "../webrtc/sdp";
 import { applyVideoCodecPreference } from "../webrtc/codecs";
 import {
@@ -388,9 +388,9 @@ export function useWebRTC(cb: WebRTCCallbacks) {
 
     let stream: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: MUSIC_AUDIO });
-    } catch (musicErr) {
-      console.warn("[webrtc] music-grade mic capture failed; retrying plain audio", musicErr);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO });
+    } catch (voiceErr) {
+      console.warn("[webrtc] mic capture with voice processing failed; retrying plain audio", voiceErr);
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (plainErr) {

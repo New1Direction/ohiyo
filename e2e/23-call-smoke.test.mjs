@@ -79,6 +79,19 @@ async function waitForPeerConnection(page) {
   return true;
 }
 
+// The microphones the page opened, so the test can ask what the browser does to their sound.
+function recordMicrophones(page) {
+  return page.addInitScript(() => {
+    window.__mics = [];
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await open(constraints);
+      window.__mics.push(...stream.getAudioTracks());
+      return stream;
+    };
+  });
+}
+
 const browser = await launchBrowser({ fakeMedia: true });
 let failed = false;
 try {
@@ -88,6 +101,8 @@ try {
   const pageB = await ctxB.newPage();
   pageA.on("pageerror", (e) => { console.error("  A PAGEERROR:", e.message); });
   pageB.on("pageerror", (e) => { console.error("  B PAGEERROR:", e.message); });
+  await recordMicrophones(pageA);
+  await recordMicrophones(pageB);
 
   await register(pageA, A, "Ada", "Call HQ");
   const invite = await createInvite(pageA);
@@ -112,6 +127,14 @@ try {
   log(inspectedA && inspectedB
     ? "WebRTC peer connections reached connected/connecting state ✓"
     : "production build hides peer inspector; roster/UI voice smoke verified ✓");
+
+  // Without echo cancellation, someone on speakers sends the others their own voices back.
+  for (const [page, name] of [[pageA, "Ada"], [pageB, "Ben"]]) {
+    const mics = await page.evaluate(() => window.__mics.map((t) => t.getSettings().echoCancellation));
+    // true, or a mode's name in newer browsers
+    if (!mics.length || !mics.every(Boolean)) throw new Error(`${name}'s call mic has no echo cancellation: ${JSON.stringify(mics)}`);
+  }
+  log("both call mics cancel echo ✓");
 
   await pageA.click('button[aria-label="Turn camera on"]');
   await pageA.waitForSelector("text=Video room", { timeout: 12000 });

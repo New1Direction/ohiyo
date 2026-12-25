@@ -69,6 +69,9 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
   too long", and Retry couldn't help. Now a message can be 4,000 characters however many
   devices it goes to, in encrypted DMs and group chats. The fix is in the server, so update
   your home to get it.
+- **No more echo on calls.** Calls without a LiveKit server, and every one-to-one DM call, opened
+  the microphone with echo cancellation and noise suppression turned off, so anyone on
+  speakers sent the others their own voices back. They're on now.
 - **The GIF picker works again.** It searched Tenor from the browser, and Google shut Tenor's
   API down on 30 June 2026. GIF search now goes through your home's server to KLIPY
   (`KLIPY_API_KEY`), so your searches don't carry your IP address to it; a home without a key
