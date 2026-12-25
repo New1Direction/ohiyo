@@ -194,6 +194,8 @@ jobs:
         working-directory: worker
         run: npm audit --audit-level=low
       - name: pip-audit (browser engine, including transitive dependencies)
+        # CVE-2026-137940 (Pillow, crash in ImageMath division) has no fixed release yet.
+        # Neither the engine nor crawl4ai uses ImageMath. Remove this once Pillow is patched.
         run: |
           python -m pip install pip-audit==2.10.1
-          python -m pip_audit --strict --requirement worker/browser-engine/requirements.txt
+          python -m pip_audit --strict --ignore-vuln CVE-2026-137940 --requirement worker/browser-engine/requirements.txt

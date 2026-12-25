@@ -65,6 +65,9 @@ severity levels; Rust audits also block unsoundness advisories that would
 otherwise be warnings. Python updates are also checked weekly by Dependabot.
 The existing server-only exception for RUSTSEC-2023-0071
 (`rsa`, no fixed release) remains; it is not a claim that the issue is fixed.
+The browser engine has one for CVE-2026-137940 (`pillow`, no fixed release): the
+flaw is in `ImageMath`, which neither the engine nor `crawl4ai` uses. Remove it
+once a patched Pillow is released.
 
 The desktop currently carries a narrowly scoped, MIT-licensed GLib security
 backport because Tauri's GTK3 dependency cannot use the fixed release. Its
