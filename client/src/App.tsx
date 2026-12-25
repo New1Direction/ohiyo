@@ -82,7 +82,7 @@ import {
   acknowledgeIdentityChange,
   type TrustState,
 } from "./lib/identityTrust";
-import { cachePlaintext, getCachedPlaintext, removeCachedPlaintext, sweepPlaintextCache } from "./lib/e2eCache";
+import { cachePlaintext, readEncrypted, removeCachedPlaintext, sweepPlaintextCache } from "./lib/e2eCache";
 import { afterDecryptAttempt, withOwnPlaintext } from "./lib/ownEcho";
 import { configureRecoveryCoverageScope, coverageForMessage, recordGroupSenderKeyMessage, recordSignalMessage } from "./lib/recoveryCoverage";
 import {
@@ -96,7 +96,7 @@ import {
 } from "./lib/senderKeys";
 import { formatDuration, messageExpiry } from "./lib/disappearing";
 import { slowmodeLabel } from "./lib/moderation";
-import { packEncryptedMessagePlaintext, unpackEncryptedMessagePlaintext, type EncryptedAttachmentMeta } from "./lib/encryptedPayload";
+import { isEncryptedAttachment, packEncryptedMessagePlaintext, unpackEncryptedMessagePlaintext, withAttachmentsOf, type EncryptedAttachmentMeta } from "./lib/encryptedPayload";
 import { createDistributionTracker, editBlockReason, encryptOutgoing, EncryptedSendError, forwardBlockReason, outgoingWire } from "./lib/encryptedSend";
 import { isWellFormedEnvelope, resolveDmPeer, shouldEnterEncryptedMode, shouldRecordRecoveryInventory, withoutServerChannels } from "./lib/e2eMode";
 import { renewWebPush } from "./lib/push";
@@ -2416,33 +2416,24 @@ function MainApp({
         if ((isGroupCiphertext(m.content) || isSignalCiphertext(m.content)) && !isWellFormedEnvelope(m.content)) {
           // Only looks like ciphertext: show it as undecryptable and touch nothing else.
           return undecryptable(m);
-        } else if (isGroupCiphertext(m.content)) {
-          // Group sender-key message — decrypt from the message author's sender key.
-          const cached = getCachedPlaintext(m.id);
-          if (cached !== null) {
-            decryptedAny = true;
-            return messageFromDecryptedPlaintext(m, cached);
-          }
-          const pt = await groupDecrypt(channelId, m.author.id, m.content);
-          const plain = pt !== null ? unpadMessagePlaintext(pt) : null;
-          if (plain !== null) {
-            cachePlaintext(m.id, plain, messageExpiry(m));
-            decryptedAny = true;
-          }
-          return plain !== null ? messageFromDecryptedPlaintext(m, plain) : undecryptable(m);
-        } else if (isSignalCiphertext(m.content)) {
-          const cached = getCachedPlaintext(m.id);
-          if (cached !== null) {
-            decryptedAny = true;
-            return messageFromDecryptedPlaintext(m, cached);
-          }
-          const pt = peerId ? await decryptFrom(peerId, m.content) : null;
-          const plain = pt !== null ? unpadMessagePlaintext(pt) : null;
-          if (plain !== null) {
-            cachePlaintext(m.id, plain, messageExpiry(m));
-            decryptedAny = true;
-          }
-          return plain !== null ? messageFromDecryptedPlaintext(m, plain) : undecryptable(m);
+        } else if (isGroupCiphertext(m.content) || isSignalCiphertext(m.content)) {
+          const plain = await readEncrypted(
+            m,
+            messageExpiry(m),
+            async () => {
+              // A group message opens with its author's sender key, a DM with the peer's session.
+              const padded = isGroupCiphertext(m.content)
+                ? await groupDecrypt(channelId, m.author.id, m.content)
+                : peerId
+                  ? await decryptFrom(peerId, m.content)
+                  : null;
+              return padded === null ? null : unpadMessagePlaintext(padded);
+            },
+            (edit, before) => withAttachmentsOf(edit, before, getFileBase()),
+          );
+          if (plain === null) return undecryptable(m);
+          decryptedAny = true;
+          return messageFromDecryptedPlaintext(m, plain);
         } else if (isEncrypted(m.content)) {
           // The first, static-key format: a server could forge one, so it isn't opened.
           return undecryptable(m);
@@ -2535,7 +2526,7 @@ function MainApp({
         // Forward secrecy: we can't decrypt our own outgoing ciphertext later (1:1
         // ratchet or group sender key), so cache the plaintext by the real message id.
         if ((isSignalCiphertext(wire) || isGroupCiphertext(wire)) && created?.id) {
-          cachePlaintext(created.id, privatePlaintext, messageExpiry(created));
+          cachePlaintext(created.id, wire, privatePlaintext, messageExpiry(created));
           // If the gateway echo already rendered this as a placeholder (it can't
           // self-decrypt), put the text back and drop its "can't decrypt" notice.
           setMessages((prev) => prev.map((m) => (m.id === created.id ? withOwnPlaintext(m, content, encryptedAttachments) : m)));
@@ -2571,7 +2562,7 @@ function MainApp({
         );
         const created = await api.sendMessage(token, msg.channel_id, wire, send.attachmentIds, send.replyTo ?? null);
         if ((isSignalCiphertext(wire) || isGroupCiphertext(wire)) && created?.id) {
-          cachePlaintext(created.id, privatePlaintext, messageExpiry(created));
+          cachePlaintext(created.id, wire, privatePlaintext, messageExpiry(created));
           setMessages((prev) => prev.map((m) => (m.id === created.id ? withOwnPlaintext(m, send.content, send.encryptedAttachments ?? undefined) : m)));
         }
         setMessages((prev) => prev.filter((m) => m.id !== msg.id));
@@ -2690,18 +2681,22 @@ function MainApp({
     const ch = selectedChannelRef.current;
     const cid = ch?.id;
     if (!cid) return;
-    const blocked = editBlockReason(messages.find((m) => m.id === messageId), e2eChannelsRef.current.has(cid));
+    const message = messages.find((m) => m.id === messageId);
+    const blocked = editBlockReason(message, e2eChannelsRef.current.has(cid));
     if (blocked) {
       toast(blocked, "error");
       return;
     }
     try {
       let wire = content;
+      // The keys of its files are only in the message, so they go again with the new text.
+      const attachments = message?.attachments?.filter(isEncryptedAttachment);
+      const privatePlaintext = packEncryptedMessagePlaintext(content, attachments);
       // E2E: encrypt the edit on-device too — editing must NOT leak plaintext to the
       // server (mirrors handleSend; without this an edited E2E message went out in clear).
       if (content && e2eChannelsRef.current.has(cid)) {
         try {
-          wire = await encryptForChannel(cid, ch?.channel_type, padMessagePlaintext(content));
+          wire = await encryptForChannel(cid, ch?.channel_type, padMessagePlaintext(privatePlaintext));
         } catch (err) {
           if (err instanceof EncryptedSendError && err.reason === "no-signal-session") {
             toast("Can't edit encrypted yet — your friend needs to open Ohiyo once to set up encryption.");
@@ -2714,8 +2709,8 @@ function MainApp({
       // Forward secrecy: cache the new plaintext under the message id so our own view
       // (and later history reloads) shows it — we can't re-decrypt our own ciphertext.
       if (isSignalCiphertext(wire) || isGroupCiphertext(wire)) {
-        cachePlaintext(messageId, content, messageExpiry(edited));
-        setMessages((prev) => prev.map((m) => (m.id === messageId ? withOwnPlaintext(m, content) : m)));
+        cachePlaintext(messageId, wire, privatePlaintext, messageExpiry(edited));
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? withOwnPlaintext(m, content, attachments?.length ? attachments : undefined) : m)));
       }
     } catch (err) {
       toast(`Couldn't edit: ${err instanceof Error ? err.message : err}`, "error");

@@ -65,11 +65,11 @@ Vite client). Start both, then:
 
 ```bash
 cd client
-KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e          # all 64 suites
+KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e          # all 65 suites
 KIKKA_ORIGIN=http://localhost:1420 bun run test:e2e receipts # filter by substring
 ```
 
-The 64 suites cover signup, invites, moderation, roles, polls, mentions, events,
+The 65 suites cover signup, invites, moderation, roles, polls, mentions, events,
 drafts, image uploads, receipts, the plugin sandbox, and the encrypted-DM /
 group / multi-device / disappearing-message / backup-restore flows. A few of the crypto suites
 are timing-sensitive, so e2e is run on demand and on a weekly schedule rather

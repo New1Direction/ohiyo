@@ -1,7 +1,8 @@
 // Local cache for forward-secret (Signal) messages. The Double Ratchet destroys each
 // message key after use, so ciphertext CANNOT be re-decrypted on a history reload — we
 // decrypt once (live) and keep the plaintext here, keyed by message id. (Legacy
-// static-key `v1.` messages are re-decryptable and skip this.)
+// static-key `v1.` messages are re-decryptable and skip this.) An edit puts a new ciphertext
+// under the same id, so each text is kept with a mark of the ciphertext it came from.
 //
 // This is the standard trade-off for forward secrecy: the client holds the plaintext
 // locally; the server never can. Bounded with FIFO eviction.
@@ -50,23 +51,34 @@ function store(): SyncStore {
   return getVaultStore() ?? localStorage;
 }
 
-// Each entry is stored as JSON {pt, expires_at}: the plaintext and the message's
-// self-destruct time in unix seconds (null = never). Entries written before expiries were
-// stored are the bare plaintext and never expire here.
-type Entry = { pt: string; expires_at: number | null };
+// Each entry is stored as JSON {pt, expires_at, v}: the plaintext, the message's
+// self-destruct time in unix seconds (null = never), and which ciphertext it is the text of
+// (versionOf). Entries written before edits were told apart have no v, and ones from before
+// expiries were stored are the bare plaintext and never expire here.
+type Entry = { pt: string; expires_at: number | null; v?: string };
 
 function decodeEntry(raw: string): Entry {
   try {
-    const v: unknown = JSON.parse(raw);
-    if (typeof v === "object" && v !== null && Object.keys(v).length === 2) {
-      const { pt, expires_at } = v as Record<string, unknown>;
-      if (typeof pt === "string" && (expires_at === null || typeof expires_at === "number")) return { pt, expires_at };
+    const entry: unknown = JSON.parse(raw);
+    if (typeof entry === "object" && entry !== null) {
+      const { pt, expires_at, v, ...rest } = entry as Record<string, unknown>;
+      if (
+        typeof pt === "string" &&
+        (expires_at === null || typeof expires_at === "number") &&
+        (v === undefined || typeof v === "string") &&
+        Object.keys(rest).length === 0
+      )
+        return { pt, expires_at, v };
     }
   } catch {
     /* not JSON: a bare entry from before expiries were stored */
   }
   return { pt: raw, expires_at: null };
 }
+
+// Tells a message's ciphertexts apart. An envelope ends in a MAC or a random IV, so its last
+// characters are different each time something is encrypted.
+const versionOf = (wire: string): string => wire.slice(-32);
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const isExpired = (e: Entry, now: number) => e.expires_at !== null && e.expires_at <= now;
@@ -157,12 +169,16 @@ export function sweepPlaintextCache(): void {
   }
 }
 
-export function cachePlaintext(msgId: string, text: string, expiresAt: number | null = null): void {
+/** Keep `text` as what the ciphertext `wire` of this message says, in place of the text of
+ *  any earlier ciphertext (from before an edit). */
+export function cachePlaintext(msgId: string, wire: string, text: string, expiresAt: number | null = null): void {
   try {
     const s = store();
-    if (s.getItem(PREFIX + msgId) !== null) return; // already cached
-    s.setItem(PREFIX + msgId, JSON.stringify({ pt: text, expires_at: expiresAt } satisfies Entry));
+    const key = PREFIX + msgId;
+    const isNew = s.getItem(key) === null;
+    s.setItem(key, JSON.stringify({ pt: text, expires_at: expiresAt, v: versionOf(wire) } satisfies Entry));
     if (expiresAt !== null && nextExpiry?.store === s) nextExpiry = { store: s, at: Math.min(nextExpiry.at, expiresAt) };
+    if (!isNew) return; // already in the index
     let idx: string[] = [];
     try {
       idx = JSON.parse(s.getItem(INDEX) || "[]");
@@ -180,9 +196,11 @@ export function cachePlaintext(msgId: string, text: string, expiresAt: number | 
   }
 }
 
-/** The cached plaintext, or null when absent or past its expires_at. Reading also drops
+/** The text kept for a message, or null when there is none or it is past its expires_at.
+ *  `of` says whether it is the text of this ciphertext, of another one (the message was
+ *  edited since), or of one nobody noted (an older version kept it). Reading also drops
  *  every expired entry from storage. */
-export function getCachedPlaintext(msgId: string): string | null {
+export function getCachedPlaintext(msgId: string, wire: string): { text: string; of: "this" | "another" | "unknown" } | null {
   try {
     const s = store();
     const now = nowSeconds();
@@ -190,12 +208,37 @@ export function getCachedPlaintext(msgId: string): string | null {
     const raw = s.getItem(PREFIX + msgId);
     if (raw === null) return null;
     const entry = decodeEntry(raw);
-    if (!isExpired(entry, now)) return entry.pt;
+    if (!isExpired(entry, now)) {
+      return { text: entry.pt, of: entry.v === undefined ? "unknown" : entry.v === versionOf(wire) ? "this" : "another" };
+    }
     removeCachedPlaintext(msgId); // not in the index (see adoptUnindexed)
     return null;
   } catch {
     return null;
   }
+}
+
+/** What an encrypted message says: the text kept for it, or else what `open` decrypts, which
+ *  is then kept. Null if this device can't read it, even if it could before an edit.
+ *  `carryOver` may add to an edit's text what it needs from the text it replaces. */
+export async function readEncrypted(
+  m: { id: string; content: string; edited_at?: number | null },
+  expiresAt: number | null,
+  open: () => Promise<string | null>,
+  carryOver: (text: string, before: string) => string,
+): Promise<string | null> {
+  const kept = getCachedPlaintext(m.id, m.content);
+  // With no note of its ciphertext, it may be the text from before an edit: try that first.
+  if (kept?.of === "this" || (kept?.of === "unknown" && !m.edited_at)) return kept.text;
+  const opened = await open();
+  if (opened === null) {
+    // Each ciphertext opens once: another load may have just opened this one.
+    const now = getCachedPlaintext(m.id, m.content);
+    return now === null || now.of === "another" ? null : now.text;
+  }
+  const text = kept ? carryOver(opened, kept.text) : opened;
+  cachePlaintext(m.id, m.content, text, expiresAt);
+  return text;
 }
 
 /** Evict a cached plaintext. MUST be called when a message is deleted or a disappearing

@@ -63,6 +63,13 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
   someone replies.
 
 ### Fixed
+- **Edits show in encrypted chats.** Editing an encrypted message marked it "(edited)" but kept
+  showing the old text, to you and to everyone else. Now the new text shows, on every device
+  that has this version, including for edits made before it. Changing a photo's caption keeps
+  the photo. A message this device can't read no longer offers Edit.
+- **Encrypted group messages open in any order.** Opening a newer message first, such as an
+  edited one or the latest page of a busy chat, made older unread ones from the same person
+  unreadable for good. Their keys are now kept on your device until you open them.
 - **Long messages and photos send in encrypted chats.** An encrypted DM carries a copy for every
   device you and your friend use, and all the copies together had to fit in 4,000 characters.
   With one phone and one computer in the mix, a photo or a few sentences failed with "message
