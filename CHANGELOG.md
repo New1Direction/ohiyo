@@ -63,6 +63,11 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
   someone replies.
 
 ### Fixed
+- **Big spaces are quick, and show who's online.** The server checked who may see a channel
+  one person at a time for every message and typing ping, and queued phone notifications the
+  same way, so a space got slower with every member. It now does each in one go. Someone
+  opening a space with more than about 500 people online also saw many of them as offline;
+  now everyone shows. The fix is in the server, so update your home to get it.
 - **Edits show in encrypted chats.** Editing an encrypted message marked it "(edited)" but kept
   showing the old text, to you and to everyone else. Now the new text shows, on every device
   that has this version. In DMs, earlier edits show too, except on the device that made them.

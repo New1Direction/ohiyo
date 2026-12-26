@@ -13,7 +13,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{stream::SplitSink, SinkExt, StreamExt};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -337,8 +337,7 @@ pub async fn broadcast_to_channel(state: &AppState, channel_id: &str, event: &Ga
                     );
                         Vec::new()
                     });
-            // Only connected sessions need permission checks and delivery, saving N+1 queries
-            // on offline server members.
+            // Only people who are connected need a permission check.
             let online_members: Vec<String> = {
                 let map = state.sessions.read().unwrap_or_else(|e| e.into_inner());
                 members
@@ -346,20 +345,14 @@ pub async fn broadcast_to_channel(state: &AppState, channel_id: &str, event: &Ga
                     .filter(|uid| map.get(uid).is_some_and(|c| !c.is_empty()))
                     .collect()
             };
-            let mut visible = Vec::with_capacity(online_members.len());
-            for uid in online_members {
-                if crate::api::roles::has_channel_perm(
-                    state,
-                    channel_id,
-                    &uid,
-                    crate::api::roles::perm::VIEW_CHANNEL,
-                )
+            crate::api::roles::who_can_view(state, channel_id, online_members)
                 .await
-                {
-                    visible.push(uid);
-                }
-            }
-            visible
+                .unwrap_or_else(|e| {
+                    tracing::warn!(
+                        "broadcast_to_channel permissions query failed for {channel_id}: {e}"
+                    );
+                    Vec::new()
+                })
         }
         None => sqlx::query_scalar("SELECT user_id FROM dm_participants WHERE channel_id = ?")
             .bind(channel_id)
@@ -477,6 +470,21 @@ fn unregister_connection(state: &AppState, user_id: &str, conn_id: u64) -> bool 
     }
 }
 
+/// Write `events` to the socket, in order, and flush once. An event that can't be serialized
+/// is logged and left out: an empty frame would read as a malformed one.
+async fn write_events(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    events: &[GatewayEvent],
+) -> Result<(), axum::Error> {
+    for event in events {
+        match serde_json::to_string(event) {
+            Ok(json) => ws_tx.feed(Message::Text(json.into())).await?,
+            Err(e) => tracing::warn!("gateway: failed to serialize an event: {e}"),
+        }
+    }
+    ws_tx.flush().await
+}
+
 async fn handle_socket(
     mut socket: WebSocket,
     user_id: String,
@@ -544,17 +552,7 @@ async fn handle_socket(
 
     let (mut ws_tx, mut ws_rx) = socket.split();
 
-    // Send READY payload.
-    match serde_json::to_string(&ready) {
-        Ok(json) => {
-            let _ = ws_tx.send(Message::Text(json.into())).await;
-        }
-        Err(e) => {
-            // A failed Ready serialize must NOT send an empty frame (the client would
-            // treat it as a malformed/empty snapshot); log and skip the send instead.
-            tracing::warn!("gateway: failed to serialize Ready for {user_id}: {e}");
-        }
-    }
+    let _ = write_events(&mut ws_tx, &[ready]).await;
 
     // Forward broadcast events to this WS connection. A lagging receiver (a slow client,
     // a tab in the background, ICE trickle) loses events but must NOT tear down the
@@ -563,6 +561,12 @@ async fn handle_socket(
     let resync_state = state.clone();
     let resync_user = user_id.clone();
     let mut send_task = tokio::spawn(async move {
+        // First, who is around. This connection is already in the session map, so what
+        // changes meanwhile waits in its queue and follows.
+        let around = snapshot(&resync_state, &resync_user).await;
+        if write_events(&mut ws_tx, &around).await.is_err() {
+            return;
+        }
         let mut last_resync: Option<Instant> = None;
         loop {
             match rx.recv().await {
@@ -594,10 +598,9 @@ async fn handle_socket(
                             .await;
                         break;
                     };
-                    let Ok(json) = serde_json::to_string(&ready) else {
-                        continue;
-                    };
-                    if ws_tx.send(Message::Text(json.into())).await.is_err() {
+                    let mut events = vec![ready];
+                    events.extend(snapshot(&resync_state, &resync_user).await);
+                    if write_events(&mut ws_tx, &events).await.is_err() {
                         break;
                     }
                 }
@@ -610,10 +613,6 @@ async fn handle_socket(
         }
     });
 
-    // Snapshot: tell the just-connected user who's currently online in their servers
-    // (and their activity) so presence shows immediately, not just on the next change.
-    send_presence_snapshot(&state, &user_id, &tx).await;
-    send_voice_snapshot(&state, &user_id, &tx).await;
     crate::api::calls::replay_rings(&state, &user_id, &tx).await;
     // From here the session map holds the only sender, so removing it closes the socket.
     drop(tx);
@@ -1374,14 +1373,18 @@ async fn broadcast_presence(state: &AppState, user_id: &str, online: bool) {
     }
 }
 
-/// Push the just-connected user a one-shot presence snapshot: a PresenceUpdate for
-/// every user currently online in a server they share (carrying that user's current
-/// activity). Reuses the normal PresenceUpdate path — no new event type or client code.
-async fn send_presence_snapshot(
-    state: &AppState,
-    user_id: &str,
-    tx: &broadcast::Sender<GatewayEvent>,
-) {
+/// Who is around right now, for a connection that has just opened or missed events: a
+/// PresenceUpdate for every user online in a space or chat they share (carrying that user's
+/// current activity), and a VoiceState for everyone in a call they can join. Reuses the
+/// normal events — no new event type or client code. One event per person, so it is written
+/// straight to the socket: in a big space it is more than the connection's queue holds.
+async fn snapshot(state: &AppState, user_id: &str) -> Vec<GatewayEvent> {
+    let mut events = presence_snapshot(state, user_id).await;
+    events.extend(voice_snapshot(state, user_id).await);
+    events
+}
+
+async fn presence_snapshot(state: &AppState, user_id: &str) -> Vec<GatewayEvent> {
     // Co-members AND DM/group-DM partners, so DM-only contacts show online too.
     let audience = presence_audience(state, user_id).await;
 
@@ -1389,6 +1392,7 @@ async fn send_presence_snapshot(
     let sessions = state.sessions.read().unwrap_or_else(|e| e.into_inner());
     let acts = state.activities.read().unwrap_or_else(|e| e.into_inner());
     let idle = state.idle.read().unwrap_or_else(|e| e.into_inner());
+    let mut events = Vec::new();
     for uid in audience {
         if uid == user_id || !sessions.contains_key(&uid) || privacy_enabled(state, &uid) {
             continue;
@@ -1398,29 +1402,27 @@ async fn send_presence_snapshot(
         } else {
             "online"
         };
-        let _ = tx.send(GatewayEvent::PresenceUpdate {
-            user_id: uid.clone(),
+        events.push(GatewayEvent::PresenceUpdate {
+            activity: acts.get(&uid).cloned(),
+            user_id: uid,
             online: true,
             status: status.to_string(),
-            activity: acts.get(&uid).cloned(),
         });
     }
+    events
 }
 
-/// Push the just-connected user a snapshot of who's currently in voice channels they
-/// can access — so "X is in voice · Join" shows immediately. Reuses VoiceState.
-async fn send_voice_snapshot(
-    state: &AppState,
-    user_id: &str,
-    tx: &broadcast::Sender<GatewayEvent>,
-) {
-    // Copy the rooms out of the lock, then access-check + send (no await under the lock).
+/// Who's currently in voice channels the user can access, so "X is in voice · Join" shows
+/// immediately.
+async fn voice_snapshot(state: &AppState, user_id: &str) -> Vec<GatewayEvent> {
+    // Copy the rooms out of the lock, then access-check (no await under the lock).
     let rooms: Vec<(String, Vec<VoiceMember>)> = {
         let r = state.voice.read().unwrap_or_else(|e| e.into_inner());
         r.iter()
             .map(|(cid, m)| (cid.clone(), m.values().cloned().collect()))
             .collect()
     };
+    let mut events = Vec::new();
     for (channel_id, members) in rooms {
         if members.is_empty()
             || !crate::api::messages::user_can_access(state, &channel_id, user_id).await
@@ -1428,7 +1430,7 @@ async fn send_voice_snapshot(
             continue;
         }
         for m in members {
-            let _ = tx.send(GatewayEvent::VoiceState {
+            events.push(GatewayEvent::VoiceState {
                 channel_id: channel_id.clone(),
                 user_id: m.user.id.clone(),
                 user: m.user.clone(),
@@ -1441,6 +1443,7 @@ async fn send_voice_snapshot(
             });
         }
     }
+    events
 }
 
 /// Apply a watch-party control to a channel's session and broadcast the new state.
