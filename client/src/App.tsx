@@ -100,7 +100,7 @@ import { isEncryptedAttachment, packEncryptedMessagePlaintext, unpackEncryptedMe
 import { createDistributionTracker, editBlockReason, encryptOutgoing, EncryptedSendError, forwardBlockReason, outgoingWire } from "./lib/encryptedSend";
 import { isWellFormedEnvelope, resolveDmPeer, shouldEnterEncryptedMode, shouldRecordRecoveryInventory, withoutServerChannels } from "./lib/e2eMode";
 import { renewWebPush } from "./lib/push";
-import { catchUpMessages } from "./lib/catchUp";
+import { arrivedSince, catchUpMessages } from "./lib/catchUp";
 import { GONE_PEER, dmsWith, dmsWithNoPeer, withoutAuthor } from "./lib/deletedAccounts";
 import { padMessagePlaintext, unpadMessagePlaintext } from "./lib/messagePadding";
 import { decryptEach } from "./lib/decryptEach";
@@ -845,6 +845,8 @@ function MainApp({
   const notifyAskedRef = useRef(false);
   const handleSelectChannelRef = useRef<(channel: Channel) => void>(() => {});
   const currentUserRef = useRef<PublicUser | null>(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   // E2E: mirror DM state into refs so the stable send/decrypt callbacks read live values.
   const e2eChannelsRef = useRef(e2eChannels);
   e2eChannelsRef.current = e2eChannels;
@@ -1386,12 +1388,13 @@ function MainApp({
   async function catchUpOpenChat() {
     const channel = selectedChannelRef.current;
     if (!channel) return;
+    const had = new Set(messagesRef.current.map((m) => m.id));
     try {
       const latest = await api.listMessages(token, channel.id);
       if (selectedChannelRef.current?.id !== channel.id) return;
       const shown = await decryptMessages(channel.id, latest);
       if (selectedChannelRef.current?.id !== channel.id) return;
-      setMessages((current) => catchUpMessages(current, shown, outboxForChannel(channel.id)));
+      setMessages((current) => catchUpMessages(channel.id, current, shown, outboxForChannel(channel.id), had));
       if (!windowHiddenRef.current) sendAck(channel.id, lastRealMessageId(latest));
     } catch {
       // Cut off again: the next Ready tries again.
@@ -2131,6 +2134,8 @@ function MainApp({
   async function handleSelectChannel(channel: Channel) {
     setSelectedChannel(channel);
     selectedChannelRef.current = channel;
+    // Still on screen: the last chat's messages, or this one's from before.
+    const had = new Set(messagesRef.current.map((m) => m.id));
     // Remember where you are so a reload drops you back here, not channel #1.
     try {
       localStorage.setItem("kc:last-channel", channel.id);
@@ -2177,9 +2182,10 @@ function MainApp({
       // Decrypt any E2E messages for display before showing them.
       const shown = await decryptMessages(channel.id, msgs);
       if (selectedChannelRef.current?.id !== channel.id) return;
-      // Re-attach any unsent/failed messages queued for this channel.
+      // Keep what came in while this was loading, and re-attach any unsent/failed messages
+      // queued for this channel.
       const queued = outboxForChannel(channel.id);
-      setMessages(queued.length ? [...shown, ...queued] : shown);
+      setMessages((current) => [...shown, ...arrivedSince(channel.id, current, had, shown), ...queued]);
       // Opening the channel marks it read on the server (drives our unread state).
       // In Privacy Mode the server still stores my read cursor for my UX, but it
       // suppresses peer-visible "Seen" receipts.
@@ -2200,7 +2206,8 @@ function MainApp({
     } catch {
       if (selectedChannelRef.current?.id !== channel.id) return;
       // Even offline, show the queued outbox so drafts-in-flight aren't lost.
-      setMessages(outboxForChannel(channel.id));
+      const queued = outboxForChannel(channel.id);
+      setMessages((current) => [...arrivedSince(channel.id, current, had, []), ...queued]);
     } finally {
       if (selectedChannelRef.current?.id === channel.id) setIsLoadingMessages(false);
     }
