@@ -415,52 +415,50 @@ async fn queue_for_users(
     kind: &str,
     skip_online: bool,
 ) -> Result<RelayResult, sqlx::Error> {
+    let offline: Vec<&String> = recipient_ids
+        .iter()
+        .filter(|user_id| !(skip_online && is_user_online(state, user_id)))
+        .collect();
     let mut result = RelayResult {
         queued: 0,
-        skipped_online: 0,
+        skipped_online: (recipient_ids.len() - offline.len()) as i64,
         skipped_no_device: 0,
     };
-    for user_id in recipient_ids {
-        if skip_online && is_user_online(state, user_id) {
-            result.skipped_online += 1;
-            continue;
-        }
-        let devices: Vec<(String,)> = sqlx::query_as(
-            "SELECT d.id FROM push_devices d JOIN users u ON u.id = d.user_id
-                 WHERE d.user_id = ? AND d.enabled = 1 AND d.token_version = u.token_version",
-        )
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await?;
-        if devices.is_empty() {
-            result.skipped_no_device += 1;
-            continue;
-        }
-        for (device_id,) in devices {
-            // A nudge is a wake-up: a device with one already waiting needs no other
-            // (except incoming calls, which bypass queued message nudges).
-            let queued = sqlx::query(
-                "INSERT INTO push_deliveries (id, user_id, device_id, kind, status, attempts, created_at)
-                 SELECT ?,?,?,?,?,?,?
-                 WHERE NOT EXISTS (
-                   SELECT 1 FROM push_deliveries WHERE device_id = ? AND status = 'queued'
-                     AND (? != 'call' OR kind = 'call'))",
-            )
-            .bind(new_id())
-            .bind(user_id)
-            .bind(&device_id)
-            .bind(kind)
-            .bind("queued")
-            .bind(0_i64)
-            .bind(now_unix())
-            .bind(&device_id)
-            .bind(kind)
-            .execute(&state.db)
-            .await?
-            .rows_affected();
-            result.queued += queued as i64;
-        }
+    if offline.is_empty() {
+        return Ok(result);
     }
+    // One statement for everyone: a space can have thousands of phones to wake.
+    let ids = serde_json::to_string(&offline).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let with_device: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM json_each(?) r WHERE EXISTS (
+           SELECT 1 FROM push_devices d JOIN users u ON u.id = d.user_id
+            WHERE d.user_id = r.value AND d.enabled = 1 AND d.token_version = u.token_version)",
+    )
+    .bind(&ids)
+    .fetch_one(&state.db)
+    .await?;
+    result.skipped_no_device = offline.len() as i64 - with_device;
+    if with_device == 0 {
+        return Ok(result);
+    }
+    // A nudge is a wake-up: a device with one already waiting needs no other (except
+    // incoming calls, which bypass queued message nudges).
+    result.queued = sqlx::query(
+        "INSERT INTO push_deliveries (id, user_id, device_id, kind, status, attempts, created_at)
+         SELECT lower(hex(randomblob(16))), d.user_id, d.id, ?1, 'queued', 0, ?2
+           FROM push_devices d JOIN users u ON u.id = d.user_id
+          WHERE d.user_id IN (SELECT value FROM json_each(?3))
+            AND d.enabled = 1 AND d.token_version = u.token_version
+            AND NOT EXISTS (
+              SELECT 1 FROM push_deliveries q WHERE q.device_id = d.id AND q.status = 'queued'
+                AND (?1 != 'call' OR q.kind = 'call'))",
+    )
+    .bind(kind)
+    .bind(now_unix())
+    .bind(&ids)
+    .execute(&state.db)
+    .await?
+    .rows_affected() as i64;
     if result.queued > 0 {
         state.push_notify.notify_one();
     }
@@ -585,7 +583,7 @@ pub async fn enqueue_message_pushes(
             .flatten();
     let is_server_channel = server_id.is_some();
     // Everyone's settings for this channel and its space, in one query.
-    let settings: Vec<(String, crate::types::NotificationSetting)> =
+    let settings: std::collections::HashMap<(String, String), crate::types::NotificationSetting> =
         sqlx::query_as::<_, (String, String, String, Option<String>, bool, Option<i64>)>(
             "SELECT user_id, target_type, target_id, level, muted, muted_until
            FROM notification_settings
@@ -600,6 +598,7 @@ pub async fn enqueue_message_pushes(
         .into_iter()
         .map(
             |(user_id, target_type, target_id, level, muted, muted_until)| {
+                let key = (user_id, target_type.clone());
                 let setting = crate::types::NotificationSetting {
                     target_type,
                     target_id,
@@ -607,19 +606,26 @@ pub async fn enqueue_message_pushes(
                     muted,
                     muted_until,
                 };
-                (user_id, setting)
+                (key, setting)
             },
         )
         .collect();
+    // Nobody hears from someone they blocked, or who blocked them.
+    let blocked: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT blocked_id FROM user_blocks WHERE blocker_id = ?
+         UNION SELECT blocker_id FROM user_blocks WHERE blocked_id = ?",
+    )
+    .bind(author_id)
+    .bind(author_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .collect();
     let now = now_unix();
     let mut recipients = Vec::new();
     for (id, username) in candidate_rows {
-        let setting_for = |target_type: &str| {
-            settings
-                .iter()
-                .find(|(user_id, s)| *user_id == id && s.target_type == target_type)
-                .map(|(_, s)| s)
-        };
+        let setting_for = |target_type: &str| settings.get(&(id.clone(), target_type.to_owned()));
         let mentioned = mentions_count
             && is_server_channel
             && crate::api::notifications::mentions(content, &username);
@@ -637,21 +643,19 @@ pub async fn enqueue_message_pushes(
         ) {
             continue;
         }
-        if crate::api::abuse::is_blocked_pair(state, author_id, &id).await {
-            continue;
-        }
-        if is_server_channel
-            && !crate::api::roles::has_channel_perm(
-                state,
-                channel_id,
-                &id,
-                crate::api::roles::perm::VIEW_CHANNEL,
-            )
-            .await
-        {
+        if blocked.contains(&id) {
             continue;
         }
         recipients.push(id);
+    }
+    if is_server_channel {
+        recipients = match crate::api::roles::who_can_view(state, channel_id, recipients).await {
+            Ok(recipients) => recipients,
+            Err(e) => {
+                tracing::warn!("push permissions query failed for channel {channel_id}: {e}");
+                return;
+            }
+        };
     }
     if recipients.is_empty() {
         return;

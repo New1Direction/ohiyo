@@ -243,6 +243,91 @@ pub async fn has_channel_perm(
     channel_permissions(state, channel_id, user_id).await & flag != 0
 }
 
+/// Which of `members` (people in the channel's space) may view the channel, by the same rules
+/// as [`channel_permissions`]. Everything is read at once, so the number of queries doesn't
+/// grow with the number of people: this runs for every message and typing ping. An error
+/// returns the error rather than people whose denies could not be checked.
+pub async fn who_can_view(
+    state: &AppState,
+    channel_id: &str,
+    members: Vec<String>,
+) -> Result<Vec<String>, sqlx::Error> {
+    // A thread takes its parent channel's permissions.
+    let scope: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT scope.id, scope.server_id, scope.category_id
+         FROM channels c JOIN channels scope ON scope.id = COALESCE(c.parent_id, c.id)
+         WHERE c.id = ?",
+    )
+    .bind(channel_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((scope_id, Some(server_id), category_id)) = scope else {
+        return Ok(Vec::new());
+    };
+    let owner: Option<String> = sqlx::query_scalar("SELECT owner_id FROM servers WHERE id = ?")
+        .bind(&server_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let everyone: Option<i64> = sqlx::query_scalar(
+        "SELECT permissions FROM roles WHERE server_id = ? AND is_everyone = 1
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let everyone = everyone.unwrap_or(perm::DEFAULT_MEMBER);
+    let overwrites: Vec<(String, String, Option<String>, i64, i64)> = sqlx::query_as(
+        "SELECT scope_type, target_type, target_id, allow_permissions, deny_permissions
+         FROM permission_overwrites
+         WHERE (scope_type = 'category' AND scope_id = ?)
+            OR (scope_type = 'channel' AND scope_id = ?)",
+    )
+    .bind(category_id.as_deref().unwrap_or(""))
+    .bind(&scope_id)
+    .fetch_all(&state.db)
+    .await?;
+    let (mut on_category, mut on_channel): (Vec<Overwrite>, Vec<Overwrite>) = Default::default();
+    for (scope_type, target_type, target_id, allow, deny) in overwrites {
+        let list = if scope_type == "category" {
+            &mut on_category
+        } else {
+            &mut on_channel
+        };
+        list.push((target_type, target_id, allow, deny));
+    }
+    let ids = serde_json::to_string(&members).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let held: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT mr.user_id, r.id, r.permissions
+         FROM member_roles mr JOIN roles r ON r.id = mr.role_id
+         WHERE mr.server_id = ? AND r.is_everyone = 0
+           AND mr.user_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&server_id)
+    .bind(ids)
+    .fetch_all(&state.db)
+    .await?;
+    let mut roles: std::collections::HashMap<String, (Vec<String>, i64)> =
+        std::collections::HashMap::new();
+    for (user_id, role_id, permissions) in held {
+        let (ids, union) = roles.entry(user_id).or_default();
+        ids.push(role_id);
+        *union |= permissions;
+    }
+    let none = (Vec::new(), 0);
+    Ok(members
+        .into_iter()
+        .filter(|user_id| {
+            let (role_ids, role_permissions) = roles.get(user_id).unwrap_or(&none);
+            let base = everyone | role_permissions;
+            if owner.as_deref() == Some(user_id) || has_admin_override(base) {
+                return true;
+            }
+            let permissions = apply_overwrites(base, &on_category, user_id, role_ids);
+            apply_overwrites(permissions, &on_channel, user_id, role_ids) & perm::VIEW_CHANNEL != 0
+        })
+        .collect())
+}
+
 /// The channels of `server_id` (as loaded from it) that `user_id` may view, by the same
 /// rules as [`channel_permissions`]. The member's base permissions are resolved once and
 /// the overwrites of every channel and category in `channels` are read in one query, so
