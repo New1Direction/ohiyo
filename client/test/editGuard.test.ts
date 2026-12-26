@@ -20,3 +20,7 @@ test("a plain message can be edited either way", () => {
   assert.equal(editBlockReason({}, false), null);
   assert.equal(editBlockReason({ _encrypted: false }, true), null);
 });
+
+test("a message this device can't read can't be edited: its files' keys would be lost", () => {
+  assert.match(editBlockReason({ _encrypted: true, _decryptState: "unknown" }, true) ?? "", /can't read this message/);
+});

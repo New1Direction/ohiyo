@@ -7,7 +7,9 @@
 // the ciphertext, then ratchet the chain forward. To receive: install the sender's
 // Sender Key Distribution Message (chain key + verify key + iteration) — delivered
 // out-of-band over the pairwise Signal sessions — ratchet to the message's iteration,
-// verify the signature, decrypt.
+// verify the signature, decrypt. The message keys passed on the way are kept until their
+// messages are opened: an edited message sits above ones sent before the edit, and a chat
+// opens at its latest page, so messages aren't always opened in the order they were sent.
 //
 // All primitives are the browser's NATIVE crypto.subtle (HMAC, HKDF, AES-GCM, ECDSA);
 // only the protocol composition (the chain ratchet + distribution) is ours.
@@ -15,7 +17,8 @@
 import { localStorageStore, setItemEvictingPlaintextCache } from "./storageQuota.ts";
 
 const NS = "kc:sk:";
-// Furthest a received message may ratchet a peer's chain ahead of what we've stored.
+// Furthest a received message may ratchet a peer's chain ahead of what we've stored, and the
+// most keys of skipped messages kept per peer.
 const MAX_RATCHET_SKIP = 2000;
 
 // ── Pluggable storage (localStorage in the browser; injectable for tests) ───────
@@ -93,7 +96,16 @@ type OwnState = {
   verifyKey: string;
   epoch: number;
 };
-type PeerState = { keyId: number; chainKey: string; iteration: number; verifyKey: string; epoch: number };
+type PeerState = {
+  keyId: number;
+  chainKey: string;
+  iteration: number;
+  verifyKey: string;
+  epoch: number;
+  /** Message keys the chain has passed whose messages aren't opened yet, by iteration.
+   *  Each is dropped once used. */
+  skipped?: Record<string, string>;
+};
 
 const ownKey = (groupId: string) => `${NS}own:${groupId}`;
 const peerKey = (groupId: string, userId: string) => `${NS}peer:${groupId}:${userId}`;
@@ -207,6 +219,7 @@ export function installDistribution(groupId: string, fromUserId: string, skdmJso
     ) {
       return;
     }
+    if (incoming.epoch === (existing.epoch ?? 0) && incoming.keyId === existing.keyId) incoming.skipped = existing.skipped;
   }
   putJson(peerKey(groupId, fromUserId), incoming);
 }
@@ -254,10 +267,11 @@ async function groupEncryptInner(groupId: string, plaintext: string): Promise<st
 }
 
 /** Decrypt a group message from a member, verifying their signature. Ratchets that
- *  sender's chain forward to the message's iteration. Returns null if we don't hold
- *  the sender's key, the key id differs (rotated → needs redistribution), the message
- *  is older than our chain (already ratcheted past), its iteration is not a whole number
- *  or is more than MAX_RATCHET_SKIP ahead, or the signature fails. */
+ *  sender's chain forward to the message's iteration, or uses the key kept when the chain
+ *  passed it. Each message opens once. Returns null if we don't hold the sender's key, the
+ *  key id differs (rotated → needs redistribution), the message's key is already used or
+ *  gone, its iteration is not a whole number or is more than MAX_RATCHET_SKIP ahead, or the
+ *  signature fails. */
 export async function groupDecrypt(groupId: string, fromUserId: string, wire: string): Promise<string | null> {
   if (!wire.startsWith("grp1.")) return null;
   const peer = getJson<PeerState>(peerKey(groupId, fromUserId));
@@ -276,13 +290,16 @@ export async function groupDecrypt(groupId: string, fromUserId: string, wire: st
   // non-negative number within MAX_RATCHET_SKIP of our chain, so one message can't
   // pin the CPU (or corrupt the stored iteration with a fraction).
   if (!Number.isSafeInteger(env.it) || env.it < 0) return null;
-  if (env.kid !== peer.keyId || env.it < peer.iteration) return null;
+  if (env.kid !== peer.keyId) return null;
+  const kept = peer.skipped?.[env.it];
+  if (env.it < peer.iteration && !kept) return null;
   if (env.it - peer.iteration > MAX_RATCHET_SKIP) return null;
   // A stored distribution's keys arrive unvalidated (installDistribution), and the
   // envelope's fields are sender-supplied: anything malformed means "can't decrypt this
   // one" (null), never a throw that would stop the rest of the channel loading.
   let ck: ArrayBuffer;
   let plaintext: string;
+  const skipped = { ...peer.skipped };
   try {
     // Verify the sender's signature over the ciphertext BEFORE any ratchet work.
     const verifyKey = await crypto.subtle.importKey(
@@ -297,8 +314,11 @@ export async function groupDecrypt(groupId: string, fromUserId: string, wire: st
     if (!ok) return null;
     // Ratchet this sender's chain forward to the message's iteration.
     ck = unb64(peer.chainKey);
-    for (let i = peer.iteration; i < env.it; i++) ck = await nextChainOf(ck);
-    const mk = await messageKeyOf(ck);
+    for (let i = peer.iteration; i < env.it; i++) {
+      skipped[i] = b64(await messageKeyOf(ck));
+      ck = await nextChainOf(ck);
+    }
+    const mk = kept ? unb64(kept) : await messageKeyOf(ck);
     const derived = await deriveAes(mk);
     // New envelopes carry a random IV; legacy ones (no `iv`) used the deterministic one.
     const iv = env.iv ? new Uint8Array(unb64(env.iv)) : derived.iv;
@@ -306,9 +326,16 @@ export async function groupDecrypt(groupId: string, fromUserId: string, wire: st
   } catch {
     return null;
   }
-  // Advance our stored view of this sender's chain past this message.
-  peer.chainKey = b64(await nextChainOf(ck));
-  peer.iteration = env.it + 1;
+  // This message's key is used up: forget it, or advance our stored view of the chain past it.
+  if (kept) {
+    delete skipped[env.it];
+  } else {
+    peer.chainKey = b64(await nextChainOf(ck));
+    peer.iteration = env.it + 1;
+  }
+  // Integer keys list in ascending order, so the oldest go first.
+  for (const it of Object.keys(skipped).slice(0, -MAX_RATCHET_SKIP)) delete skipped[it];
+  peer.skipped = skipped;
   putJson(peerKey(groupId, fromUserId), peer);
   return plaintext;
 }

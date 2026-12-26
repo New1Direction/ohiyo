@@ -48,32 +48,32 @@ const index = () => JSON.parse(stored.get(INDEX) ?? "[]") as string[];
 
 test("an entry is readable until its expires_at, then dropped from storage", () => {
   const { cachePlaintext, getCachedPlaintext } = bundle.mod;
-  cachePlaintext("m1", "secret", T0 + 60);
-  assert.equal(getCachedPlaintext("m1"), "secret");
+  cachePlaintext("m1", "wire-m1", "secret", T0 + 60);
+  assert.equal(getCachedPlaintext("m1", "wire-m1")?.text, "secret");
   mock.timers.setTime((T0 + 60) * 1000);
-  assert.equal(getCachedPlaintext("m1"), null);
+  assert.equal(getCachedPlaintext("m1", "wire-m1"), null);
   assert.equal(stored.has("kc:e2e-pt:m1"), false);
   assert.deepEqual(index(), []);
 });
 
 test("reading the cache also drops other expired entries", () => {
   const { cachePlaintext, getCachedPlaintext } = bundle.mod;
-  cachePlaintext("m1", "disappears", T0 + 10);
-  cachePlaintext("m2", "stays", null);
+  cachePlaintext("m1", "wire-m1", "disappears", T0 + 10);
+  cachePlaintext("m2", "wire-m2", "stays", null);
   mock.timers.setTime((T0 + 11) * 1000);
-  assert.equal(getCachedPlaintext("m2"), "stays");
+  assert.equal(getCachedPlaintext("m2", "wire-m2")?.text, "stays");
   assert.equal(stored.has("kc:e2e-pt:m1"), false);
   assert.deepEqual(index(), ["m2"]);
 });
 
 test("entries without an expiry, and bare entries from before expiries were stored, stay readable", () => {
   const { cachePlaintext, getCachedPlaintext } = bundle.mod;
-  cachePlaintext("m3", '{"pt":"looks like json","expires_at":1}', null);
+  cachePlaintext("m3", "wire-m3", '{"pt":"looks like json","expires_at":1}', null);
   stored.set("kc:e2e-pt:legacy", "older plaintext");
   stored.set(INDEX, JSON.stringify([...index(), "legacy"]));
   mock.timers.setTime((T0 + 10 * 365 * 86400) * 1000);
-  assert.equal(getCachedPlaintext("m3"), '{"pt":"looks like json","expires_at":1}');
-  assert.equal(getCachedPlaintext("legacy"), "older plaintext");
+  assert.equal(getCachedPlaintext("m3", "wire-m3")?.text, '{"pt":"looks like json","expires_at":1}');
+  assert.equal(getCachedPlaintext("legacy", "wire-legacy")?.text, "older plaintext");
   assert.deepEqual(index(), ["m3", "legacy"]);
 });
 
@@ -85,26 +85,26 @@ const restored = (id: string, pt: string, expiresAt: number | null) =>
 
 test("the sign-in sweep drops restored entries that have already expired, unread", () => {
   const { cachePlaintext, sweepPlaintextCache } = bundle.mod;
-  cachePlaintext("live", "kept", null);
+  cachePlaintext("live", "wire-live", "kept", null);
   restored("gone", "already disappeared", T0 - 1);
   sweepPlaintextCache();
   assert.equal(stored.has("kc:e2e-pt:gone"), false);
-  assert.equal(stored.get("kc:e2e-pt:live"), JSON.stringify({ pt: "kept", expires_at: null }));
+  assert.equal(stored.get("kc:e2e-pt:live"), JSON.stringify({ pt: "kept", expires_at: null, v: "wire-live" }));
 });
 
 test("restored entries that are still live join the index, so they expire on time", () => {
   const { cachePlaintext, getCachedPlaintext, sweepPlaintextCache } = bundle.mod;
-  cachePlaintext("live", "kept", null);
+  cachePlaintext("live", "wire-live", "kept", null);
   restored("soon", "disappears later", T0 + 60);
   stored.set("kc:e2e-pt:bare", "plaintext from before expiries were stored");
   sweepPlaintextCache();
   // Restored entries go to the old end of the index: first out when the cache is full.
   assert.deepEqual(index(), ["soon", "bare", "live"]);
-  assert.equal(getCachedPlaintext("soon"), "disappears later");
+  assert.equal(getCachedPlaintext("soon", "wire-soon")?.text, "disappears later");
   mock.timers.setTime((T0 + 61) * 1000);
-  assert.equal(getCachedPlaintext("live"), "kept"); // reading anything sweeps
+  assert.equal(getCachedPlaintext("live", "wire-live")?.text, "kept"); // reading anything sweeps
   assert.equal(stored.has("kc:e2e-pt:soon"), false);
-  assert.equal(getCachedPlaintext("bare"), "plaintext from before expiries were stored");
+  assert.equal(getCachedPlaintext("bare", "wire-bare")?.text, "plaintext from before expiries were stored");
   assert.deepEqual(index(), ["bare", "live"]);
 });
 
@@ -126,7 +126,7 @@ test("folding restored entries in keeps the cache within its bound", () => {
 
 test("the sign-in sweep also drops indexed entries that expired while nothing read the cache", () => {
   const { cachePlaintext, sweepPlaintextCache } = bundle.mod;
-  cachePlaintext("m1", "disappears", T0 + 10);
+  cachePlaintext("m1", "wire-m1", "disappears", T0 + 10);
   mock.timers.setTime((T0 + 11) * 1000);
   sweepPlaintextCache();
   assert.equal(stored.has("kc:e2e-pt:m1"), false);
@@ -149,12 +149,12 @@ test("on desktop the sweep removes expired entries from the vault in one batch",
   };
   const { cachePlaintext, getCachedPlaintext, initVaultBackend } = bundle.mod;
   assert.equal(await initVaultBackend(), true);
-  cachePlaintext("m1", "one", T0 + 10);
-  cachePlaintext("m2", "two", T0 + 10);
-  cachePlaintext("m3", "stays", null);
+  cachePlaintext("m1", "wire-m1", "one", T0 + 10);
+  cachePlaintext("m2", "wire-m2", "two", T0 + 10);
+  cachePlaintext("m3", "wire-m3", "stays", null);
   mock.timers.setTime((T0 + 11) * 1000);
   calls.length = 0;
-  assert.equal(getCachedPlaintext("m3"), "stays");
+  assert.equal(getCachedPlaintext("m3", "wire-m3")?.text, "stays");
   await new Promise((resolve) => setImmediate(resolve)); // the vault wrapper imports invoke() first
   assert.deepEqual(removed, [["kc:e2e-pt:m1", "kc:e2e-pt:m2"]]);
   assert.deepEqual(calls.filter((c) => c === "vault_remove"), []);

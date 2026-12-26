@@ -291,3 +291,64 @@ test("installDistribution ignores a replayed/older-epoch SKDM (no clobber of a n
   use(b);
   assert.equal(await groupDecrypt(G, ALICE, ct!), "still readable");
 });
+
+// Alice's messages 0..n-1, and Bob's store holding her key from before them.
+async function aliceSends(n: number): Promise<{ b: Store; wires: string[] }> {
+  const a = memStore();
+  const b = memStore();
+  use(a);
+  const skdm = await buildDistribution(G);
+  const wires: string[] = [];
+  for (let i = 0; i < n; i++) wires.push((await groupEncrypt(G, `message ${i}`))!);
+  use(b);
+  installDistribution(G, ALICE, skdm);
+  return { b, wires };
+}
+
+test("messages opened out of order all open, once each", async () => {
+  // An edited message sits above ones sent before the edit, so it is opened first.
+  const { wires } = await aliceSends(5);
+  assert.equal(await groupDecrypt(G, ALICE, wires[3]), "message 3");
+  for (const i of [1, 0, 2, 4]) assert.equal(await groupDecrypt(G, ALICE, wires[i]), `message ${i}`);
+  for (const wire of wires) assert.equal(await groupDecrypt(G, ALICE, wire), null, "a key is gone once used");
+});
+
+test("Alice handing out her key again doesn't lose the ones kept for skipped messages", async () => {
+  const a = memStore();
+  const b = memStore();
+  use(a);
+  const first = await buildDistribution(G);
+  const skipped = (await groupEncrypt(G, "skipped"))!;
+  const read = (await groupEncrypt(G, "read"))!;
+  const again = await buildDistribution(G);
+  use(b);
+  installDistribution(G, ALICE, first);
+  assert.equal(await groupDecrypt(G, ALICE, read), "read");
+  installDistribution(G, ALICE, again);
+  assert.equal(await groupDecrypt(G, ALICE, skipped), "skipped");
+});
+
+test("a forged message can't use up a skipped message's key", async () => {
+  const { wires } = await aliceSends(2);
+  assert.equal(await groupDecrypt(G, ALICE, wires[1]), "message 1");
+  const env = envelopeOf(wires[0]);
+  const forged = `grp1.${Buffer.from(JSON.stringify({ ...env, sig: envelopeOf(wires[1]).sig })).toString("base64")}`;
+  assert.equal(await groupDecrypt(G, ALICE, forged), null);
+  assert.equal(await groupDecrypt(G, ALICE, wires[0]), "message 0");
+});
+
+test("at most 2000 skipped keys are kept, the newest ones", async () => {
+  const { b, wires } = await aliceSends(2);
+  const key = `kc:sk:peer:${G}:${ALICE}`;
+  const state = JSON.parse(b.getItem(key)!) as { iteration: number; skipped?: Record<string, string> };
+  // As if Bob were 5000 messages in and had skipped 2000 of them. (Renumbered: the chain is
+  // the same, and the iteration isn't part of what Alice signs.)
+  state.iteration = 5000;
+  state.skipped = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [3000 + i, "AA=="]));
+  b.setItem(key, JSON.stringify(state));
+  const next = `grp1.${Buffer.from(JSON.stringify({ ...envelopeOf(wires[1]), it: 5001 })).toString("base64")}`;
+  assert.equal(await groupDecrypt(G, ALICE, next), "message 1");
+  const kept = Object.keys((JSON.parse(b.getItem(key)!) as typeof state).skipped!);
+  assert.equal(kept.length, 2000);
+  assert.deepEqual([kept[0], kept.at(-1)], ["3001", "5000"], "the oldest made room for the one just skipped");
+});

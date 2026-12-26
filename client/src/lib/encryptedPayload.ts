@@ -120,6 +120,14 @@ export function unpackEncryptedMessagePlaintext(
   }
 }
 
+/** An edit's text with the attachments the message had before it. An edit never changes
+ *  them, but apps from before edits carried them send the text alone, and the files' keys
+ *  are nowhere else. */
+export function withAttachmentsOf(edit: string, before: string, homeOrigin: string): string {
+  const { text, attachments } = unpackEncryptedMessagePlaintext(edit, homeOrigin);
+  return attachments ? edit : packEncryptedMessagePlaintext(text, unpackEncryptedMessagePlaintext(before, homeOrigin).attachments);
+}
+
 export function isEncryptedAttachment(att: AttachmentMeta): att is EncryptedAttachmentMeta {
   return (att as EncryptedAttachmentMeta).encrypted?.alg === "AES-256-GCM";
 }

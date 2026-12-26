@@ -117,8 +117,10 @@ export function createDistributionTracker(): DistributionTracker {
 
 /** Why an edit must not be sent (the toast to show), or null when it may go. Editing a
  *  message that was decrypted on this device re-sends its text; outside encrypted mode
- *  that text would go out unencrypted. */
-export function editBlockReason(message: { _encrypted?: boolean } | undefined, encryptedMode: boolean): string | null {
+ *  that text would go out unencrypted. One this device can't read would lose what it can't
+ *  see: the text it replaces, and the keys of its files. */
+export function editBlockReason(message: { _encrypted?: boolean; _decryptState?: unknown } | undefined, encryptedMode: boolean): string | null {
+  if (message?._decryptState !== undefined) return "This device can't read this message, so it can't edit it.";
   return message?._encrypted && !encryptedMode ? "Turn encryption back on to edit this message." : null;
 }
 
