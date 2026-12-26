@@ -146,11 +146,17 @@ jobs:
           OHIYO_VERSION: ci
           JWT_SECRET: ci-fixture-not-a-production-secret
           OHIYO_TOTP_KEY: ci-fixture-not-a-production-key
-        run: docker compose -f infra/selfhost/compose.yaml config --quiet
+          TUNNEL_TOKEN: ci-fixture-not-a-tunnel
+        run: |
+          docker compose -f infra/selfhost/compose.yaml config --quiet
+          docker compose -f infra/selfhost/compose.yaml -f infra/selfhost/compose.tunnel.yaml config --quiet
       - name: Validate TLS proxy configuration offline
         run: |
           docker run --rm --network none -e OHIYO_DOMAIN=chat.example.invalid \
             -v "$PWD/infra/selfhost/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm --network none \
+            -v "$PWD/infra/selfhost/Caddyfile.tunnel:/etc/caddy/Caddyfile:ro" \
             caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Full-volume restore and shutdown safety regressions
         run: |

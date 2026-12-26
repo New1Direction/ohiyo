@@ -12,6 +12,9 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
 ## [Unreleased]
 
 ### Added
+- **Run your own Ohiyo at home, with no open ports.** The self-hosting setup can sit behind a
+  Cloudflare Tunnel, so a computer at home can serve your own domain without router changes or
+  showing your home address. See "At home, behind a Cloudflare Tunnel" in the self-hosting guide.
 - **Group DM creation UI** inside Find people (`Direct message` / `New group chat` switcher with multi-select and optional group name).
 - **Blocked accounts management** under Settings → Privacy & security to review and unblock accounts.
 - **One-command local dev workflow** (`make dev` / `scripts/dev.sh`) that provisions `server/.env` with a fresh `JWT_SECRET` and runs server + client together.

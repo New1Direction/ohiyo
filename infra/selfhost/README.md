@@ -21,6 +21,9 @@ docker compose build server web
 docker compose up -d
 ```
 
+To run it at home without opening ports, add `compose.tunnel.yaml`: see
+[At home, behind a Cloudflare Tunnel](../../docs/self-hosting.md#at-home-behind-a-cloudflare-tunnel).
+
 ## Backups
 
 Use `backup.sh` to stop the `server` container cleanly, archive all of `data/` (SQLite + WAL + uploads), and generate a `.sha256` checksum:

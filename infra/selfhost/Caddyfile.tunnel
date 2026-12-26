@@ -1,0 +1,21 @@
+# Used with compose.tunnel.yaml. Cloudflare holds the certificate and the tunnel is
+# encrypted, so this listens on plain HTTP inside the Compose network only.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	# Keep these paths in step with Caddyfile.
+	@backend path /api /api/* /gateway /gateway/* /files /files/* /healthz
+	handle @backend {
+		reverse_proxy server:3000 {
+			# Everyone arrives from the tunnel's address. Pass on the visitor's own, or the
+			# whole site shares one person's sign-up and login limits.
+			header_up X-Forwarded-For {http.request.header.Cf-Connecting-Ip}
+		}
+	}
+	handle {
+		reverse_proxy web:8080
+	}
+}

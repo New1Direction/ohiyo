@@ -17,7 +17,8 @@ Size storage for uploads plus at least 5 GiB spare; the default upload guard res
 that much. Set sensible per-user quotas in `.env`. Plan off-host backups before users
 join. Point a public DNS name (including any AAAA record) at this host, allow inbound
 TCP 80/443 and outbound DNS/HTTPS for certificate issuance and builds. Do not place
-another proxy/CDN in front without revisiting trusted proxy/address handling.
+another proxy/CDN in front without revisiting trusted proxy/address handling (for
+Cloudflare, use the tunnel setup below, which does).
 
 From the repository root, check out a reviewed release/tag or commit, then:
 
@@ -69,6 +70,34 @@ WebSocket (101), `/api/v1/*` and `/files/*` staying on your domain, and no reque
 the hosted backend. Repeat after `docker compose restart server`. Only the proxy
 should have host ports (`docker compose ps`). These are required deployment checks,
 not claims that this guide has tested your DNS/TLS/firewall or production data.
+
+## At home, behind a Cloudflare Tunnel
+
+For a computer at home. A small `tunnel` container calls out to Cloudflare, and visitors
+reach you through that: no router changes, no open ports, and your home address stays
+private. Your domain must use Cloudflare's nameservers (the free plan is enough).
+
+1. In Cloudflare, create a tunnel (Zero Trust → Networks → Tunnels → **Cloudflared**) and
+   copy its token. Add a public hostname to it: your domain, service type **HTTP**, URL
+   `proxy:80`. Remove any older DNS record for that name first.
+2. Prepare `.env` and `data` as above, and add these lines to `.env`. The token lets anyone
+   run your tunnel, so treat it like a password.
+
+   ```bash
+   COMPOSE_FILE=compose.yaml:compose.tunnel.yaml
+   TUNNEL_TOKEN=<the token>
+   ```
+3. Start it with the same commands: `docker compose build server web`, then
+   `docker compose up -d`. `docker compose logs tunnel` should show it connected.
+
+What's different from the baseline:
+
+* `Caddyfile.tunnel` passes on each visitor's own address. With the plain `Caddyfile` behind
+  a proxy, everyone would share one address, and so one limit of 10 sign-ups an hour.
+* Cloudflare's free plan refuses uploads over 100 MB, whatever Ohiyo itself allows.
+* Cloudflare handles the encryption between your visitors and you, so it can read that
+  traffic. End-to-end encrypted chats stay unreadable to it, as they are to your server.
+* Calls don't go through the tunnel. People on strict networks need a TURN relay, below.
 
 ## Optional voice and AI
 

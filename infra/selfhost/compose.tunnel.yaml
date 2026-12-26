@@ -1,0 +1,19 @@
+# The same stack behind a Cloudflare Tunnel, for a computer at home: no open ports, no
+# router changes, and nobody sees your home address. Turn it on in .env:
+#   COMPOSE_FILE=compose.yaml:compose.tunnel.yaml
+# and see "At home, behind a Cloudflare Tunnel" in docs/self-hosting.md.
+services:
+  proxy:
+    # Only the tunnel reaches the proxy, so nobody can make up the address it reports.
+    ports: !reset []
+    volumes:
+      - ./Caddyfile.tunnel:/etc/caddy/Caddyfile:ro
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN}
+    depends_on: [proxy]
+    networks: [backend]
