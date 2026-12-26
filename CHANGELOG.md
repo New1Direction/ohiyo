@@ -63,6 +63,10 @@ the matching category — see [CONTRIBUTING](CONTRIBUTING.md#changelog).
   someone replies.
 
 ### Fixed
+- **A message that arrives while you open its chat no longer vanishes.** The chat's history
+  landed a moment later, without that message in it, and replaced what was on screen until the
+  chat was opened again. The same could happen when opening a thread, and when catching up
+  after a lost connection.
 - **Edits show in encrypted chats.** Editing an encrypted message marked it "(edited)" but kept
   showing the old text, to you and to everyone else. Now the new text shows, on every device
   that has this version. In DMs, earlier edits show too, except on the device that made them.

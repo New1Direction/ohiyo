@@ -4,6 +4,7 @@ import type { GatewayEvent } from "../gateway";
 import type { PluginManager } from "../plugins/registry";
 import type { ThreadSummary } from "../lib/threads";
 import { ChatPane } from "./ChatPane";
+import { arrivedSince } from "../lib/catchUp";
 import { firstUnreadId } from "../lib/unreadMarker";
 
 type Props = {
@@ -134,7 +135,8 @@ export function ThreadPanel({
     api
       .listMessages(token, threadId)
       .then((msgs) => {
-        if (live) setMessages(msgs);
+        // The list was emptied as this began: anything on it came in since.
+        if (live) setMessages((current) => [...msgs, ...arrivedSince(threadId, current, new Set(), msgs)]);
       })
       .catch(() => {
         if (live) onToast("Couldn't load this thread.", "error");
